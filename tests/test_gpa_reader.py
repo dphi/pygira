@@ -13,6 +13,7 @@ from pygira.gpa import GpaError, GpaProject, format_group_address
 P = "projects/$11111111-1111-1111-1111-111111111111"
 LOGIC = f"{P}/applications/$22222222-2222-2222-2222-222222222222/logic/$33333333-3333-3333-3333-333333333333"
 PAGE = f"{LOGIC}/logicpages/$44444444-4444-4444-4444-444444444444"
+NEW_GA = 2600
 NS = 'xmlns:conf="http://service.schema.gira.de/configuration"'
 
 
@@ -145,3 +146,37 @@ def test_real_project_if_present() -> None:
         pytest.skip("no local .gpa")
     s = GpaProject.open(str(files[0])).summary()
     assert s["group_addresses"] > 0 and s["logic_pages"]
+
+
+def test_roundtrip_is_byte_identical() -> None:
+    src = _build()
+    out = GpaProject(src).to_bytes()
+    with zipfile.ZipFile(io.BytesIO(src)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
+        assert a.namelist() == b.namelist()
+        assert all(a.read(n) == b.read(n) for n in a.namelist())
+
+
+def test_set_field_and_member_changes() -> None:
+    p = GpaProject(_build())
+    ga_path = next(e.path for e in p.of_kind("knxgroupaddressinformations"))
+    p.set_field(ga_path, "GAValue", str(NEW_GA))
+    p.set_field(ga_path, "Description", "neu")
+    p.set_member(f"{P}/extra.bin", b"x")
+    p.remove_member(f"{PAGE}/logicconnections/$cccccccc-cccc-cccc-cccc-cccccccccccc.xml")
+    q = GpaProject(p.to_bytes())
+    (ga,) = q.group_addresses()
+    assert ga.value == NEW_GA
+    assert ga.description == "neu"
+    assert q.read_bytes(f"{P}/extra.bin") == b"x"
+    assert q.logic_pages()[0].connections == ()
+
+
+def test_real_project_roundtrip_if_present() -> None:
+    files = list((Path(__file__).parent.parent / "firmware").glob("*.gpa"))
+    if not files:
+        pytest.skip("no local .gpa")
+    src = files[0].read_bytes()
+    out = GpaProject(src).to_bytes()
+    with zipfile.ZipFile(io.BytesIO(src)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
+        assert a.namelist() == b.namelist()
+        assert all(a.read(n) == b.read(n) for n in a.namelist())

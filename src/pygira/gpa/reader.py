@@ -11,11 +11,11 @@ import io
 import json
 import re
 import zipfile
-from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from lxml import etree
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,8 +46,13 @@ def _int(value: str | None) -> int | None:
         return None
 
 
-@dataclass(frozen=True)
-class Entity:
+class _Model(BaseModel):
+    """Immutable base for parsed GPA records."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+
+class Entity(_Model):
     """One XML entity. ``fields`` holds its simple child elements by local name."""
 
     path: str
@@ -56,7 +61,7 @@ class Entity:
     id: str
     name: str
     fields: dict[str, str]
-    element: etree._Element = field(repr=False, compare=False)
+    element: Any = Field(repr=False, exclude=True)
 
     @property
     def parent_path(self) -> str:
@@ -69,8 +74,7 @@ class Entity:
         return self.fields.get(key, default)
 
 
-@dataclass(frozen=True)
-class AssocEnd:
+class AssocEnd(_Model):
     """One end of an association."""
 
     href: str
@@ -78,8 +82,7 @@ class AssocEnd:
     id: str
 
 
-@dataclass(frozen=True)
-class Assoc:
+class Assoc(_Model):
     """A link between two entities (``uaid`` names the association type)."""
 
     path: str
@@ -88,8 +91,7 @@ class Assoc:
     ends: tuple[AssocEnd, AssocEnd]
 
 
-@dataclass(frozen=True)
-class LogicPort:
+class LogicPort(_Model):
     """A node input, parameter or output as stored in the node XML."""
 
     name: str
@@ -104,8 +106,7 @@ class LogicPort:
     entity_id: str | None
 
 
-@dataclass(frozen=True)
-class LogicNode:
+class LogicNode(_Model):
     """A node on a logic page."""
 
     id: str
@@ -121,8 +122,7 @@ class LogicNode:
     is_converter: bool
 
 
-@dataclass(frozen=True)
-class LogicConnection:
+class LogicConnection(_Model):
     """A connection between two node ports."""
 
     id: str
@@ -133,8 +133,7 @@ class LogicConnection:
     to_port: str
 
 
-@dataclass(frozen=True)
-class LogicPage:
+class LogicPage(_Model):
     """A logic page with its nodes and connections."""
 
     id: str
@@ -145,8 +144,7 @@ class LogicPage:
     connections: tuple[LogicConnection, ...]
 
 
-@dataclass(frozen=True)
-class GroupAddress:
+class GroupAddress(_Model):
     """A group address entry of the project."""
 
     id: str
@@ -161,8 +159,7 @@ class GroupAddress:
         return format_group_address(self.value)
 
 
-@dataclass(frozen=True)
-class KnxDataPoint:
+class KnxDataPoint(_Model):
     """A KNX datapoint of a device channel."""
 
     id: str
@@ -204,6 +201,9 @@ class GpaProject:
         self.entities: dict[str, Entity] = {}
         self.assocs: list[Assoc] = []
         self.blobs: list[str] = []
+        self._replaced: dict[str, bytes] = {}
+        self._removed: set[str] = set()
+        self._dirty: set[str] = set()
         self._parse_all()
         if not self.entities:
             msg = "no project entities found"
@@ -256,13 +256,15 @@ class GpaProject:
     def _assoc(self, path: str) -> Assoc | None:
         root = etree.fromstring(self._zip.read(path))
         ends = [
-            AssocEnd(e.get("href", ""), e.get("cat", ""), e.get("uid", ""))
+            AssocEnd(href=e.get("href", ""), category=e.get("cat", ""), id=e.get("uid", ""))
             for e in root
             if isinstance(e.tag, str) and _local(e.tag) == "End"
         ]
         if len(ends) != _ASSOC_ENDS:
             return None
-        return Assoc(path, root.get("uaid", ""), root.get("uid", ""), (ends[0], ends[1]))
+        return Assoc(
+            path=path, type=root.get("uaid", ""), id=root.get("uid", ""), ends=(ends[0], ends[1])
+        )
 
     # -- generic queries ---------------------------------------------------
 
@@ -310,7 +312,15 @@ class GpaProject:
             if value is None:
                 continue
             urn = e.get("TypeUrn") or None
-            out.append(GroupAddress(e.id, value, e.name, urn, e.get("Description") or ""))
+            out.append(
+                GroupAddress(
+                    id=e.id,
+                    value=value,
+                    name=e.name,
+                    dpt=urn,
+                    description=e.get("Description") or "",
+                )
+            )
         return sorted(out, key=lambda g: g.value)
 
     def knx_datapoints(self) -> list[KnxDataPoint]:
@@ -328,11 +338,11 @@ class GpaProject:
                 )
                 if v is not None
             )
-            channel = PurePosixPath(e.path).parts[-3]
+            channel_match = _ID.search(PurePosixPath(e.path).parts[-3])
             out.append(
                 KnxDataPoint(
                     id=e.id,
-                    channel_id=(_ID.search(channel).group(1) if _ID.search(channel) else ""),
+                    channel_id=channel_match.group(1) if channel_match else "",
                     name=e.name,
                     logical_name=e.get("LogicalName", "") or "",
                     dpt=e.get("DataTypeKnx") or None,
@@ -362,24 +372,24 @@ class GpaProject:
             )
             conns = tuple(
                 LogicConnection(
-                    c.id,
-                    e.id,
-                    c.get("From", "") or "",
-                    c.get("FromName", "") or "",
-                    c.get("To", "") or "",
-                    c.get("ToName", "") or "",
+                    id=c.id,
+                    page_id=e.id,
+                    from_node=c.get("From", "") or "",
+                    from_port=c.get("FromName", "") or "",
+                    to_node=c.get("To", "") or "",
+                    to_port=c.get("ToName", "") or "",
                 )
                 for c in self.entities.values()
                 if c.kind == "logicconnections" and c.path.startswith(prefix)
             )
             pages.append(
                 LogicPage(
-                    e.id,
-                    e.get("LogicPageName") or e.name,
-                    e.get("DeviceId", "") or "",
-                    (e.get("IsActive", "") or "").lower() == "true",
-                    nodes,
-                    conns,
+                    id=e.id,
+                    name=e.get("LogicPageName") or e.name,
+                    device_id=e.get("DeviceId", "") or "",
+                    is_active=(e.get("IsActive", "") or "").lower() == "true",
+                    nodes=nodes,
+                    connections=conns,
                 )
             )
         return pages
@@ -464,6 +474,61 @@ class GpaProject:
             if "/projectzips/" in b:
                 return GpaProject(self._zip.read(b), name=f"{self.name}!snapshot")
         return None
+
+    # -- writing -----------------------------------------------------------
+
+    def set_field(self, path: str, key: str, value: str) -> None:
+        """Set the text of a simple child element of an entity (created if missing)."""
+        entity = self.entities[path]
+        child = next(
+            (c for c in entity.element if isinstance(c.tag, str) and _local(c.tag) == key), None
+        )
+        if child is None:
+            child = etree.SubElement(entity.element, f"{{{NS}}}{key}")
+        child.text = value
+        self.entities[path] = entity.model_copy(update={"fields": {**entity.fields, key: value}})
+        self._dirty.add(path)
+
+    def set_member(self, path: str, data: bytes) -> None:
+        """Replace or add a raw archive member (e.g. a ``.bin`` or ``.assoc`` file)."""
+        self._replaced[path] = data
+        self._removed.discard(path)
+
+    def remove_member(self, path: str) -> None:
+        """Drop an archive member from the written file."""
+        self._removed.add(path)
+        self._replaced.pop(path, None)
+
+    def _entity_bytes(self, path: str) -> bytes:
+        body = etree.tostring(self.entities[path].element, encoding="unicode")
+        return ('<?xml version="1.0" encoding="utf-8"?>\n' + body).encode("utf-8")
+
+    def to_bytes(self) -> bytes:
+        """Serialize to a ``.gpa`` ZIP. Untouched members are copied byte for byte."""
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as dst:
+            for info in self._zip.infolist():
+                if info.filename in self._removed:
+                    continue
+                if info.filename in self._replaced:
+                    data = self._replaced[info.filename]
+                elif info.filename in self._dirty:
+                    data = self._entity_bytes(info.filename)
+                else:
+                    data = self._zip.read(info)
+                new = zipfile.ZipInfo(info.filename, info.date_time)
+                new.compress_type = info.compress_type
+                new.external_attr = info.external_attr
+                dst.writestr(new, data)
+            existing = {i.filename for i in self._zip.infolist()}
+            for path, data in self._replaced.items():
+                if path not in existing:
+                    dst.writestr(path, data, compress_type=zipfile.ZIP_DEFLATED)
+        return out.getvalue()
+
+    def save(self, path: str) -> None:
+        """Write the project to ``path``."""
+        Path(path).write_bytes(self.to_bytes())
 
     def __iter__(self) -> Iterator[Entity]:
         """Iterate over all entities."""
