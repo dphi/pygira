@@ -66,6 +66,59 @@ def test_add_function_then_check_then_save(gpa_path: str, tmp_path: Path) -> Non
     assert not any(f["id"] == cv_id for f in functions_after)
 
 
+def test_add_function_accepts_human_group_address_strings(gpa_path: str) -> None:
+    """A hand-computed integer is exactly the mistake this interface exists to prevent;
+    every binding should be given and read back as 'main/middle/sub'."""
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Testlicht",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[
+            {
+                "slot_name": "OnOff",
+                "read_write_ga": "1/1/0",
+                "status_ga": "1/4/0",
+                "dpt_knx": "1.001 DPT_Switch",
+            }
+        ],
+    )
+    datapoints = server.gpa_function_datapoints(session_id, added["channelview_id"])
+    (dp,) = datapoints
+    assert dp["write_ga"] == "1/1/0"
+    assert dp["read_ga"] == "1/4/0"
+    assert dp["permit_read_from_bus"] is True
+
+
+def test_add_function_rejects_bad_group_address_string(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    with pytest.raises(ValueError, match="group address"):
+        server.gpa_add_function(
+            session_id,
+            channel_type_urn="de.gira.schema.channels.Switch",
+            name="Testlicht",
+            room_id="room1",
+            trade_id="trade1",
+            bindings=[{"slot_name": "OnOff", "read_write_ga": "not-a-ga"}],
+        )
+
+
+def test_add_function_still_accepts_integer_group_address(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Testlicht",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": 2048, "dpt_knx": "1.001 DPT_Switch"}],
+    )
+    (dp,) = server.gpa_function_datapoints(session_id, added["channelview_id"])
+    assert dp["write_ga"] == "1/0/0"
+
+
 def test_unknown_channel_type_urn_raises_invalid_input(gpa_path: str) -> None:
     session_id = server.gpa_open_file(gpa_path)["session_id"]
     with pytest.raises(InvalidInputError):

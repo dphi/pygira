@@ -50,7 +50,7 @@ gpa_add_function(
   room_id="9ce7efd9-...",       # Küche, from step 2
   trade_id="<Licht trade id>",
   bindings=[
-    {"slot_name": "OnOff", "read_write_ga": 2305, "dpt_knx": "1.001 DPT_Switch"}
+    {"slot_name": "OnOff", "read_write_ga": "1/1/1", "dpt_knx": "1.001 DPT_Switch"}
   ]
 )
 // -> {"channelview_id": "f1a2…"}
@@ -65,9 +65,9 @@ gpa_save_file(session_id="3fa8…", path="/Users/pd/gpa/W16 Oben - mit Arbeitsli
 // -> {"path": "...", "size": 14230112}
 ```
 
-Group addresses are **integers**, not `"1/1/1"` strings: `ga = (main << 11) | (mid << 8) |
-sub`. `2305` above is `1/1/1` (`(1<<11)|(1<<8)|1`). Compute it yourself or ask the project's
-own group address list for the integer the xknx/ETS tool already assigned — never invent one.
+Group addresses are given as the human `"main/middle/sub"` string, e.g. `"1/1/1"` — never
+compute the bit-packed integer by hand. (`gpa_add_function` still accepts a raw int for an
+existing caller that already has one; every new caller should pass the string.)
 
 ## Good pattern 2: a switch whose status comes back on a different address
 
@@ -87,8 +87,8 @@ gpa_add_function(
   bindings=[
     {
       "slot_name": "OnOff",
-      "read_write_ga": 2304,      // 1/1/0: the switch command
-      "status_ga": 3072,          // 1/4/0: a REAL status GA some device echoes on
+      "read_write_ga": "1/1/0",    // the switch command
+      "status_ga": "1/4/0",        // a REAL status GA some device echoes on
       "dpt_knx": "1.001 DPT_Switch"
     }
   ]
@@ -113,8 +113,8 @@ gpa_add_function(
   room_id="9ce7efd9-...",
   trade_id="<Beschattung trade id>",
   bindings=[
-    {"slot_name": "Up-Down", "read_write_ga": 4352, "dpt_knx": "1.008 DPT_UpDown"},
-    {"slot_name": "Step-Up-Down", "read_write_ga": 4608, "dpt_knx": "1.007 DPT_Step",
+    {"slot_name": "Up-Down", "read_write_ga": "2/1/0", "dpt_knx": "1.008 DPT_UpDown"},
+    {"slot_name": "Step-Up-Down", "read_write_ga": "2/2/0", "dpt_knx": "1.007 DPT_Step",
      "write_only": true}
     // Position and Movement left out entirely -- see "when to leave a slot unbound" below
   ]
@@ -136,6 +136,16 @@ with `AssignmentType="Datapoint"`. The channel type URNs this server knows, from
 
 An unknown URN is refused immediately with the full list of known ones in the error message
 — `gpa_add_function` never silently falls back to a default template.
+
+After adding a function, `gpa_function_datapoints(session_id, channelview_id)` reads its
+bindings back with group addresses already formatted as `"main/middle/sub"` strings — use it
+to confirm what was actually bound, rather than trusting the call that created it:
+
+```jsonc
+gpa_function_datapoints(session_id="3fa8…", channelview_id="f1a2…")
+// -> [{"name": "Küche Arbeitslicht OnOff", "read_ga": "1/1/1", "write_ga": "1/1/1",
+//      "dpt_knx": "1.001 DPT_Switch", "permit_read_from_bus": true}]
+```
 
 ## When to leave a slot unbound
 
@@ -225,8 +235,10 @@ validation; it does not, and app data reset is unrelated to a logic validation e
 - **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are
   UUIDs generated per project; the same room name in two different `.gpa` files has two
   different ids.
-- **Passing a group address as a string like `"1/1/0"`.** `read_write_ga` and `status_ga`
-  are integers. Convert with `(main << 11) | (mid << 8) | sub` first.
+- **Computing the group address integer by hand instead of passing `"main/middle/sub"`.**
+  `read_write_ga` and `status_ga` accept the human string directly; an int is only still
+  accepted for backward compatibility. Use `gpa_function_datapoints` after adding a function
+  to read the bindings back as strings and confirm they are what was intended.
 - **Treating `status_ga` as optional decoration.** Omitting it when a real status GA exists
   leaves GPA's own UI showing "Initialwert: Kein" when it should show "Vom KNX Bus lesen" —
   the function will work, but a device restart will not refresh its displayed state.

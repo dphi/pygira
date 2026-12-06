@@ -488,6 +488,33 @@ def add_room(
     return room_id
 
 
+def function_datapoints(project: GpaProject, channelview_id: str) -> list[Entity]:
+    """Return the ``KnxDataPoint`` entities bound to a function's slots.
+
+    Walks the same ``datapointview`` -> ``cv2kd`` -> ``knxdatapoint`` chain
+    ``remove_function`` uses to find what to delete, but read-only: nothing is modified.
+    Raises ``ValueError`` if ``channelview_id`` is not a known channelview.
+    """
+    cv = project.by_id(channelview_id)
+    if cv is None:
+        msg = f"channelview {channelview_id} not found"
+        raise ValueError(msg)
+    dpv_ids = {
+        e.id
+        for e in project.entities.values()
+        if e.kind == "datapointviews" and e.parent_path == cv.path.removesuffix(".xml")
+    }
+    kdp_ids: list[str] = []
+    for assoc in project.assocs:
+        if assoc.type != "cv2kd":
+            continue
+        ends = {end.category: end.id for end in assoc.ends}
+        if ends.get("datapointview") in dpv_ids:
+            kdp_ids.append(ends["knxdatapoint"])
+    results = [project.by_id(kdp_id) for kdp_id in kdp_ids]
+    return [e for e in results if e is not None]
+
+
 def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: C901, PLR0912
     # one pass over a small, fixed set of related entity kinds; splitting would scatter it.
     """Remove a function and everything that only exists to support it.
@@ -555,4 +582,4 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
     project.remove_member(cv.path)
 
 
-__all__ = ["SlotBinding", "add_function", "add_room", "remove_function"]
+__all__ = ["SlotBinding", "add_function", "add_room", "function_datapoints", "remove_function"]

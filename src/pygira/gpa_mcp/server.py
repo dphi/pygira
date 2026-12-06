@@ -36,8 +36,14 @@ from pydantic import Field
 from pygira.exceptions import InvalidInputError
 from pygira.gpa.check import check_project
 from pygira.gpa.device import export_project, import_project
-from pygira.gpa.generate import SlotBinding, add_function, add_room, remove_function
-from pygira.gpa.reader import GpaProject
+from pygira.gpa.generate import (
+    SlotBinding,
+    add_function,
+    add_room,
+    function_datapoints,
+    remove_function,
+)
+from pygira.gpa.reader import GpaProject, format_group_address, parse_group_address
 from pygira.gpa.templates import TEMPLATES
 from pygira.gpa_mcp.sessions import SessionStore
 
@@ -56,11 +62,13 @@ server = MCPServer(
     instructions=(
         "Open a .gpa project file (gpa_open_file) or export one from a Gira X1 "
         "(gpa_export_from_x1), inspect it (gpa_summary, gpa_list_rooms, "
-        "gpa_list_functions), edit it (gpa_add_room, gpa_add_function, "
-        "gpa_remove_function), validate it (gpa_check - mirrors GPA's own 'Prüfung' "
-        "button), then either save the result (gpa_save_file) or program it onto the "
-        "real X1 it came from (gpa_preview_upload, then gpa_upload_to_x1 with the "
-        "confirmation_token the preview returned)."
+        "gpa_list_functions, gpa_function_datapoints), edit it (gpa_add_room, "
+        "gpa_add_function, gpa_remove_function - group addresses always as a "
+        "'main/middle/sub' string, e.g. '1/1/0', never a hand-computed integer), "
+        "validate it (gpa_check - mirrors GPA's own 'Prüfung' button), then either save "
+        "the result (gpa_save_file) or program it onto the real X1 it came from "
+        "(gpa_preview_upload, then gpa_upload_to_x1 with the confirmation_token the "
+        "preview returned)."
     ),
 )
 
@@ -74,6 +82,25 @@ def _require_template(channel_type_urn: str) -> object:
         msg = f"unknown channel_type_urn {channel_type_urn!r}; known templates: {known}"
         raise InvalidInputError(msg)
     return template
+
+
+def _parse_ga(value: object) -> int | None:
+    """Accept a group address as the human "main/middle/sub" string or a raw int.
+
+    The string form is the one to use: a hand-computed integer is exactly the mistake this
+    helper exists to prevent (a real wrong value, "1/4/0" calculated as 2560 instead of the
+    correct 3072, made writing this project's own usage docs, 2026-12-06). An int is still
+    accepted for an existing caller that already computed one correctly, but every new
+    caller should pass the string.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return parse_group_address(value)
+    if isinstance(value, int):
+        return value
+    msg = f"group address must be a 'main/middle/sub' string or an int, got {value!r}"
+    raise InvalidInputError(msg)
 
 
 @server.tool()
@@ -151,6 +178,31 @@ def gpa_list_functions(session_id: str) -> list[dict[str, str]]:
 
 
 @server.tool()
+def gpa_function_datapoints(session_id: str, channelview_id: str) -> list[dict[str, object]]:
+    """List a function's bound slots with their group addresses as 'main/middle/sub' strings.
+
+    Every group address in the result is the human-readable string form, never a raw
+    integer -- use this to verify a binding looks right, rather than re-deriving the
+    integer by hand from what gpa_add_function was called with.
+    """
+    project = _sessions.get(session_id).project
+    results: list[dict[str, object]] = []
+    for kdp in function_datapoints(project, channelview_id):
+        read_ga = kdp.get("ReadGroupAddress") or ""
+        write_ga = kdp.get("WriteGroupAddress") or ""
+        results.append(
+            {
+                "name": kdp.name,
+                "read_ga": format_group_address(int(read_ga)) if read_ga else None,
+                "write_ga": format_group_address(int(write_ga)) if write_ga else None,
+                "dpt_knx": kdp.get("DataTypeKnxString", "") or "",
+                "permit_read_from_bus": kdp.get("PermitReadFromBus", "") == "true",
+            }
+        )
+    return results
+
+
+@server.tool()
 def gpa_check(session_id: str) -> dict[str, object]:
     """Run GPA's own project checks (mirrors the 'Prüfung' toolbar button)."""
     findings = check_project(_sessions.get(session_id).project)
@@ -197,10 +249,14 @@ def gpa_add_function(  # noqa: PLR0913, PLR0917
         list[dict[str, object]],
         Field(
             description=(
-                "One entry per bound slot: {'slot_name': str, 'read_write_ga': int, "
+                "One entry per bound slot: {'slot_name': str, "
+                "'read_write_ga': 'main/middle/sub' (e.g. '1/1/0') or int, "
                 "'dpt_knx': str (optional, e.g. '1.001 DPT_Switch'), "
-                "'write_only': bool (optional), 'status_ga': int (optional, a separate "
-                "status/feedback GA if the device echoes state on a different address)}"
+                "'write_only': bool (optional), "
+                "'status_ga': 'main/middle/sub' or int (optional, a separate status/"
+                "feedback GA if the device echoes state on a different address)}. "
+                "Always give group addresses as the 'main/middle/sub' string, never a "
+                "hand-computed integer -- that bit math is easy to get wrong."
             )
         ),
     ],
@@ -211,10 +267,10 @@ def gpa_add_function(  # noqa: PLR0913, PLR0917
     slot_bindings = [
         SlotBinding(
             slot_name=b["slot_name"],  # type: ignore[arg-type]
-            read_write_ga=b.get("read_write_ga"),  # type: ignore[arg-type]
+            read_write_ga=_parse_ga(b.get("read_write_ga")),
             dpt_knx=b.get("dpt_knx", ""),  # type: ignore[arg-type]
             write_only=bool(b.get("write_only", False)),
-            status_ga=b.get("status_ga"),  # type: ignore[arg-type]
+            status_ga=_parse_ga(b.get("status_ga")),
         )
         for b in bindings
     ]
