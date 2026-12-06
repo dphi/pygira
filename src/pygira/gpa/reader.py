@@ -1,0 +1,489 @@
+"""Read-only reader for Gira Project Assistant (``.gpa``) project files.
+
+A ``.gpa`` file is a ZIP. Entities are XML files below ``projects/$<project-id>/``,
+associations are ``.assoc`` files, and some payloads are binary (JSON or nested ZIP).
+Layout derived from GPA 6.1.2 (see ``docs/gpa-source-analysis.md``).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, BinaryIO
+
+from lxml import etree
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+NS = "http://service.schema.gira.de/configuration"
+_ASSOC_ENDS = 2
+_MIN_PARTS = 2
+_ID = re.compile(r"\$([0-9a-fA-F-]{36})")
+
+
+class GpaError(Exception):
+    """The file is not a readable GPA project."""
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def format_group_address(value: int) -> str:
+    """Format a 16-bit KNX group address as ``main/middle/sub`` (5/3/8 bits)."""
+    return f"{value >> 11}/{(value >> 8) & 7}/{value & 0xFF}"
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class Entity:
+    """One XML entity. ``fields`` holds its simple child elements by local name."""
+
+    path: str
+    kind: str
+    root_tag: str
+    id: str
+    name: str
+    fields: dict[str, str]
+    element: etree._Element = field(repr=False, compare=False)
+
+    @property
+    def parent_path(self) -> str:
+        """Path of the owning collection's entity (``''`` at the top)."""
+        parts = PurePosixPath(self.path).parts
+        return "/".join(parts[:-2])
+
+    def get(self, key: str, default: str | None = None) -> str | None:
+        """Return a simple field by local name."""
+        return self.fields.get(key, default)
+
+
+@dataclass(frozen=True)
+class AssocEnd:
+    """One end of an association."""
+
+    href: str
+    category: str
+    id: str
+
+
+@dataclass(frozen=True)
+class Assoc:
+    """A link between two entities (``uaid`` names the association type)."""
+
+    path: str
+    type: str
+    id: str
+    ends: tuple[AssocEnd, AssocEnd]
+
+
+@dataclass(frozen=True)
+class LogicPort:
+    """A node input, parameter or output as stored in the node XML."""
+
+    name: str
+    value: str | None
+    is_null: bool
+    is_input: bool | None
+    is_visible: bool
+    is_connected: bool
+    port_type: str
+    minimal_port_type: str
+    param_type: str | None
+    entity_id: str | None
+
+
+@dataclass(frozen=True)
+class LogicNode:
+    """A node on a logic page."""
+
+    id: str
+    page_id: str
+    type: str
+    name: str
+    version: str
+    file_container_id: str
+    x: int
+    y: int
+    inputs: tuple[LogicPort, ...]
+    outputs: tuple[LogicPort, ...]
+    is_converter: bool
+
+
+@dataclass(frozen=True)
+class LogicConnection:
+    """A connection between two node ports."""
+
+    id: str
+    page_id: str
+    from_node: str
+    from_port: str
+    to_node: str
+    to_port: str
+
+
+@dataclass(frozen=True)
+class LogicPage:
+    """A logic page with its nodes and connections."""
+
+    id: str
+    name: str
+    device_id: str
+    is_active: bool
+    nodes: tuple[LogicNode, ...]
+    connections: tuple[LogicConnection, ...]
+
+
+@dataclass(frozen=True)
+class GroupAddress:
+    """A group address entry of the project."""
+
+    id: str
+    value: int
+    name: str
+    dpt: str | None
+    description: str
+
+    @property
+    def address(self) -> str:
+        """Group address as ``main/middle/sub``."""
+        return format_group_address(self.value)
+
+
+@dataclass(frozen=True)
+class KnxDataPoint:
+    """A KNX datapoint of a device channel."""
+
+    id: str
+    channel_id: str
+    name: str
+    logical_name: str
+    dpt: str | None
+    datapoint_type: str | None
+    read_ga: int | None
+    write_ga: int | None
+    listener_gas: tuple[int, ...]
+
+
+def _simple_fields(root: etree._Element) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for child in root:
+        if not isinstance(child.tag, str):  # comment
+            continue
+        if len(child) == 0:
+            out[_local(child.tag)] = (child.text or "").strip()
+    return out
+
+
+class GpaProject:
+    """An opened ``.gpa`` file (or the nested commissioning snapshot of one)."""
+
+    def __init__(self, data: bytes | BinaryIO | str, *, name: str = "") -> None:
+        """Open a project from ZIP bytes or a binary file object."""
+        self.name = name
+        try:
+            if isinstance(data, (bytes, bytearray)):
+                self._zip = zipfile.ZipFile(io.BytesIO(bytes(data)))
+            else:
+                self._zip = zipfile.ZipFile(data)
+        except zipfile.BadZipFile as exc:
+            msg = f"not a ZIP archive: {exc}"
+            raise GpaError(msg) from exc
+        self._names = [n for n in self._zip.namelist() if not n.endswith("/")]
+        self.entities: dict[str, Entity] = {}
+        self.assocs: list[Assoc] = []
+        self.blobs: list[str] = []
+        self._parse_all()
+        if not self.entities:
+            msg = "no project entities found"
+            raise GpaError(msg)
+
+    # -- loading -----------------------------------------------------------
+
+    @classmethod
+    def open(cls, path: str) -> GpaProject:
+        """Open a ``.gpa`` file from disk."""
+        return cls(Path(path).read_bytes(), name=path)
+
+    def read_bytes(self, path: str) -> bytes:
+        """Return the raw bytes of one archive member."""
+        return self._zip.read(path)
+
+    def _parse_all(self) -> None:
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, remove_comments=True)
+        for path in self._names:
+            if path.endswith(".xml"):
+                try:
+                    root = etree.fromstring(self._zip.read(path), parser)
+                except etree.XMLSyntaxError as exc:
+                    msg = f"invalid XML in {path}: {exc}"
+                    raise GpaError(msg) from exc
+                self.entities[path] = self._entity(path, root)
+            elif path.endswith(".assoc"):
+                assoc = self._assoc(path)
+                if assoc:
+                    self.assocs.append(assoc)
+            elif path.endswith(".bin"):
+                self.blobs.append(path)
+
+    @staticmethod
+    def _entity(path: str, root: etree._Element) -> Entity:
+        fields = _simple_fields(root)
+        match = _ID.search(PurePosixPath(path).name)
+        parts = PurePosixPath(path).parts
+        kind = parts[-2] if len(parts) >= _MIN_PARTS else ""
+        return Entity(
+            path=path,
+            kind=kind,
+            root_tag=_local(root.tag),
+            id=fields.get("EntityId") or (match.group(1) if match else ""),
+            name=fields.get("EntityName", ""),
+            fields=fields,
+            element=root,
+        )
+
+    def _assoc(self, path: str) -> Assoc | None:
+        root = etree.fromstring(self._zip.read(path))
+        ends = [
+            AssocEnd(e.get("href", ""), e.get("cat", ""), e.get("uid", ""))
+            for e in root
+            if isinstance(e.tag, str) and _local(e.tag) == "End"
+        ]
+        if len(ends) != _ASSOC_ENDS:
+            return None
+        return Assoc(path, root.get("uaid", ""), root.get("uid", ""), (ends[0], ends[1]))
+
+    # -- generic queries ---------------------------------------------------
+
+    def of_kind(self, kind: str) -> list[Entity]:
+        """Return all entities stored in a collection folder, e.g. ``channelviews``."""
+        return [e for e in self.entities.values() if e.kind == kind]
+
+    def by_id(self, entity_id: str) -> Entity | None:
+        """Return the entity with this id, if any."""
+        for e in self.entities.values():
+            if e.id == entity_id:
+                return e
+        return None
+
+    def assocs_of(self, entity_id: str, type: str | None = None) -> list[Assoc]:
+        """Return associations that touch ``entity_id``, optionally of one type."""
+        return [
+            a
+            for a in self.assocs
+            if any(end.id == entity_id for end in a.ends) and (type is None or a.type == type)
+        ]
+
+    def linked(self, entity_id: str, type: str | None = None) -> list[str]:
+        """Ids at the other end of every association of ``entity_id``."""
+        return [
+            end.id for a in self.assocs_of(entity_id, type) for end in a.ends if end.id != entity_id
+        ]
+
+    @property
+    def project(self) -> Entity:
+        """Return the ``Project`` entity."""
+        for e in self.entities.values():
+            if e.root_tag == "Project":
+                return e
+        msg = "no Project entity"
+        raise GpaError(msg)
+
+    # -- group addresses and datapoints ------------------------------------
+
+    def group_addresses(self) -> list[GroupAddress]:
+        """Return all group addresses, sorted by value."""
+        out = []
+        for e in self.of_kind("knxgroupaddressinformations"):
+            value = _int(e.get("GAValue"))
+            if value is None:
+                continue
+            urn = e.get("TypeUrn") or None
+            out.append(GroupAddress(e.id, value, e.name, urn, e.get("Description") or ""))
+        return sorted(out, key=lambda g: g.value)
+
+    def knx_datapoints(self) -> list[KnxDataPoint]:
+        """Return all KNX datapoints of all device channels."""
+        out = []
+        for e in self.of_kind("knxdatapoints"):
+            listeners = tuple(
+                v
+                for v in (
+                    _int(c.text)
+                    for el in e.element.iter()
+                    if isinstance(el.tag, str) and _local(el.tag) == "ListenerGroupAddresses"
+                    for c in el.iter()
+                    if c is not el
+                )
+                if v is not None
+            )
+            channel = PurePosixPath(e.path).parts[-3]
+            out.append(
+                KnxDataPoint(
+                    id=e.id,
+                    channel_id=(_ID.search(channel).group(1) if _ID.search(channel) else ""),
+                    name=e.name,
+                    logical_name=e.get("LogicalName", "") or "",
+                    dpt=e.get("DataTypeKnx") or None,
+                    datapoint_type=e.get("DataPointTypeUrn") or None,
+                    read_ga=_int(e.get("ReadGroupAddress")),
+                    write_ga=_int(e.get("WriteGroupAddress")),
+                    listener_gas=listeners,
+                )
+            )
+        return out
+
+    def channel_views(self) -> list[Entity]:
+        """GPA functions (UI items), e.g. ``de.gira.schema.channels.BlindWithPos``."""
+        return [e for e in self.of_kind("channelviews") if e.root_tag == "ChannelView"]
+
+    # -- logic -------------------------------------------------------------
+
+    def logic_pages(self) -> list[LogicPage]:
+        """Return all logic pages with nodes and connections."""
+        pages = []
+        for e in self.of_kind("logicpages"):
+            prefix = e.path[: -len(".xml")] + "/"
+            nodes = tuple(
+                self._node(n, e.id)
+                for n in self.entities.values()
+                if n.kind == "logicnodes" and n.path.startswith(prefix)
+            )
+            conns = tuple(
+                LogicConnection(
+                    c.id,
+                    e.id,
+                    c.get("From", "") or "",
+                    c.get("FromName", "") or "",
+                    c.get("To", "") or "",
+                    c.get("ToName", "") or "",
+                )
+                for c in self.entities.values()
+                if c.kind == "logicconnections" and c.path.startswith(prefix)
+            )
+            pages.append(
+                LogicPage(
+                    e.id,
+                    e.get("LogicPageName") or e.name,
+                    e.get("DeviceId", "") or "",
+                    (e.get("IsActive", "") or "").lower() == "true",
+                    nodes,
+                    conns,
+                )
+            )
+        return pages
+
+    @staticmethod
+    def _port(el: etree._Element) -> LogicPort:
+        def flag(key: str) -> bool | None:
+            v = el.get(key)
+            return None if v is None else v.lower() == "true"
+
+        return LogicPort(
+            name=el.get("Name", ""),
+            value=el.get("Value"),
+            is_null=(el.get("IsNull", "").lower() == "true"),
+            is_input=flag("IsInput"),
+            is_visible=bool(flag("IsVisible")),
+            is_connected=bool(flag("IsConnected")),
+            port_type=el.get("EffectivePortType", ""),
+            minimal_port_type=el.get("MinimalPortType", ""),
+            param_type=el.get("Type"),
+            entity_id=el.get("EntityId"),
+        )
+
+    def _node(self, e: Entity, page_id: str) -> LogicNode:
+        def ports(tag: str) -> tuple[LogicPort, ...]:
+            return tuple(
+                self._port(p)
+                for box in e.element
+                if isinstance(box.tag, str) and _local(box.tag) == tag
+                for p in box
+                if isinstance(p.tag, str)
+            )
+
+        return LogicNode(
+            id=e.id,
+            page_id=page_id,
+            type=e.get("Type", "") or "",
+            name=e.get("NodeName") or e.name,
+            version=e.get("Version", "") or "",
+            file_container_id=e.get("FileContainerId", "") or "",
+            x=_int(next((c.text for c in e.element.iter() if _local(str(c.tag)) == "X"), None))
+            or 0,
+            y=_int(next((c.text for c in e.element.iter() if _local(str(c.tag)) == "Y"), None))
+            or 0,
+            inputs=ports("Inputs"),
+            outputs=ports("Outputs"),
+            is_converter=(e.get("IsConverter", "") or "").lower() == "true",
+        )
+
+    def logic_graphs(self) -> list[Any]:
+        """Generated graph JSON (``applications/*/files/*.bin``), as GPA wrote it for the device."""
+        out: list[Any] = []
+        for b in self.blobs:
+            if "/files/" in b:
+                out.extend(json.loads(self._zip.read(b).decode("utf-8-sig")))
+        return out
+
+    def logic_roots(self) -> list[Any]:
+        """Table-of-contents JSON (``applications/*/roots/*.bin``)."""
+        return [
+            json.loads(self._zip.read(b).decode("utf-8-sig")) for b in self.blobs if "/roots/" in b
+        ]
+
+    def node_packages(self) -> dict[str, dict[str, Any]]:
+        """Manifest of every embedded node library, by file-container id."""
+        out: dict[str, dict[str, Any]] = {}
+        for b in self.blobs:
+            if "/logicnodecollection/" not in b:
+                continue
+            container = _ID.search(b)
+            with zipfile.ZipFile(io.BytesIO(self._zip.read(b))) as z:
+                manifest = next((n for n in z.namelist() if n.endswith("Manifest.json")), None)
+                if manifest and container:
+                    out[container.group(1)] = json.loads(z.read(manifest).decode("utf-8-sig"))
+        return out
+
+    # -- snapshot ----------------------------------------------------------
+
+    def snapshot(self) -> GpaProject | None:
+        """The project as last downloaded to the device (nested ZIP), if present."""
+        for b in self.blobs:
+            if "/projectzips/" in b:
+                return GpaProject(self._zip.read(b), name=f"{self.name}!snapshot")
+        return None
+
+    def __iter__(self) -> Iterator[Entity]:
+        """Iterate over all entities."""
+        return iter(self.entities.values())
+
+    def summary(self) -> dict[str, Any]:
+        """Return counts and names for a quick overview."""
+        proj = self.project
+        pages = self.logic_pages()
+        return {
+            "name": proj.name,
+            "version": proj.get("Version"),
+            "data_model": proj.get("DataModelVersion"),
+            "entities": len(self.entities),
+            "assocs": len(self.assocs),
+            "group_addresses": len(self.group_addresses()),
+            "knx_datapoints": len(self.knx_datapoints()),
+            "channel_views": len(self.channel_views()),
+            "logic_pages": [
+                {"name": p.name, "nodes": len(p.nodes), "connections": len(p.connections)}
+                for p in pages
+            ],
+        }

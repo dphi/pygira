@@ -1,0 +1,147 @@
+# ruff: noqa: E501
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from pygira.gpa import GpaError, GpaProject, format_group_address
+
+P = "projects/$11111111-1111-1111-1111-111111111111"
+LOGIC = f"{P}/applications/$22222222-2222-2222-2222-222222222222/logic/$33333333-3333-3333-3333-333333333333"
+PAGE = f"{LOGIC}/logicpages/$44444444-4444-4444-4444-444444444444"
+NS = 'xmlns:conf="http://service.schema.gira.de/configuration"'
+
+
+def _xml(tag: str, eid: str, name: str, extra: str = "") -> str:
+    return (
+        f'<?xml version="1.0" encoding="utf-8"?><conf:{tag} {NS}>'
+        f"<conf:EntityId>{eid}</conf:EntityId><conf:EntityName>{name}</conf:EntityName>{extra}</conf:{tag}>"
+    )
+
+
+def _port(name: str, **a: str) -> str:
+    attrs = " ".join(f'{k}="{v}"' for k, v in a.items())
+    return f'<conf:Parameter Name="{name}" {attrs} />'
+
+
+def _build() -> bytes:
+    node_a = _xml(
+        "LogicNode",
+        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "n",
+        "<conf:Type>LogicModule.Nodes.ClockGenerator</conf:Type><conf:NodeName>Takt</conf:NodeName>"
+        "<conf:Version>1.2.107</conf:Version><conf:Location><conf:X>5</conf:X><conf:Y>7</conf:Y></conf:Location>"
+        "<conf:Inputs>"
+        + _port("Cycle", IsInput="False", IsVisible="True", EffectivePortType="TIMESPAN")
+        + "</conf:Inputs>"
+        "<conf:Outputs>" + _port("Output", IsVisible="True", IsConnected="True") + "</conf:Outputs>"
+        "<conf:IsConverter>False</conf:IsConverter>",
+    )
+    node_b = _xml(
+        "LogicNode",
+        "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        "n2",
+        "<conf:Type>LogicModule.Nodes.DatapointAction</conf:Type><conf:NodeName>Aus</conf:NodeName>"
+        "<conf:Inputs>"
+        + _port("Input", IsInput="True", IsVisible="True", IsConnected="True", IsNull="TRUE")
+        + "</conf:Inputs><conf:Outputs />",
+    )
+    conn = _xml(
+        "LogicConnection",
+        "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        "c",
+        "<conf:From>aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa</conf:From><conf:To>bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb</conf:To>"
+        "<conf:FromName>Output</conf:FromName><conf:ToName>Input</conf:ToName>",
+    )
+    files = {
+        f"{P}.xml": _xml(
+            "Project",
+            "11111111-1111-1111-1111-111111111111",
+            "Test",
+            "<conf:Version>6.1.0</conf:Version>",
+        ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/knxgroupaddressinformations/$66666666-6666-6666-6666-666666666666.xml": _xml(
+            "KnxGroupAddressInformation",
+            "66666666-6666-6666-6666-666666666666",
+            "Licht",
+            "<conf:TypeUrn>DPST-1-1</conf:TypeUrn><conf:GAValue>2585</conf:GAValue>",
+        ),
+        f"{PAGE}.xml": _xml(
+            "Logicpage",
+            "44444444-4444-4444-4444-444444444444",
+            "Blatt",
+            "<conf:LogicPageName>Blatt</conf:LogicPageName><conf:DeviceId>dev</conf:DeviceId><conf:IsActive>True</conf:IsActive>",
+        ),
+        f"{PAGE}/logicnodes/$aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.xml": node_a,
+        f"{PAGE}/logicnodes/$bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.xml": node_b,
+        f"{PAGE}/logicconnections/$cccccccc-cccc-cccc-cccc-cccccccccccc.xml": conn,
+        f"{P}/applications/$22222222-2222-2222-2222-222222222222/files/$77777777-7777-7777-7777-777777777777.bin": json.dumps(
+            [{"PageName": "Blatt", "Nodes": [], "Connections": []}]
+        ),
+        f"{P}/channelviews/$88888888-8888-8888-8888-888888888888/users/$99999999-9999-9999-9999-999999999999.assoc": (
+            f'<Association uaid="cv2u" uid="99999999-9999-9999-9999-999999999999" {NS.replace("conf:", "")}>'
+            '<End href="x" cat="channelview" uid="88888888-8888-8888-8888-888888888888" />'
+            '<End href="y" cat="user" uid="dddddddd-dddd-dddd-dddd-dddddddddddd" /></Association>'
+        ),
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    return buf.getvalue()
+
+
+def test_group_address_format() -> None:
+    assert format_group_address(2585) == "1/2/25"
+    assert format_group_address(0) == "0/0/0"
+
+
+def test_reads_entities_and_group_addresses() -> None:
+    p = GpaProject(_build())
+    assert p.project.name == "Test"
+    (ga,) = p.group_addresses()
+    assert (ga.address, ga.dpt, ga.name) == ("1/2/25", "DPST-1-1", "Licht")
+
+
+def test_reads_logic_page() -> None:
+    (page,) = GpaProject(_build()).logic_pages()
+    assert page.name == "Blatt" and page.is_active and page.device_id == "dev"
+    nodes = {n.name: n for n in page.nodes}
+    assert nodes["Takt"].type.endswith("ClockGenerator") and (nodes["Takt"].x, nodes["Takt"].y) == (
+        5,
+        7,
+    )
+    (inp,) = nodes["Aus"].inputs
+    assert inp.is_input and inp.is_connected and inp.is_null
+    (conn,) = page.connections
+    assert (conn.from_port, conn.to_port) == ("Output", "Input")
+
+
+def test_assocs_and_graph_blob() -> None:
+    p = GpaProject(_build())
+    assert p.linked("88888888-8888-8888-8888-888888888888", "cv2u") == [
+        "dddddddd-dddd-dddd-dddd-dddddddddddd"
+    ]
+    assert p.logic_graphs()[0]["PageName"] == "Blatt"
+    assert p.snapshot() is None
+
+
+def test_rejects_non_zip_and_empty() -> None:
+    with pytest.raises(GpaError):
+        GpaProject(b"nope")
+    buf = io.BytesIO()
+    zipfile.ZipFile(buf, "w").close()
+    with pytest.raises(GpaError):
+        GpaProject(buf.getvalue())
+
+
+def test_real_project_if_present() -> None:
+    files = list((Path(__file__).parent.parent / "firmware").glob("*.gpa"))
+    if not files:
+        pytest.skip("no local .gpa")
+    s = GpaProject.open(str(files[0])).summary()
+    assert s["group_addresses"] > 0 and s["logic_pages"]
