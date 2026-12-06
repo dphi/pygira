@@ -1,0 +1,237 @@
+# pygira-gpa-mcp — usage guide
+
+What a *good* session with this server looks like: concrete tool calls, in order, with the
+shape of what each one returns, and the mistakes the server catches on purpose. Read
+`docs/gpa-mcp-design.md` first for the session model and security boundaries; this document
+is the "how to actually use it well" companion.
+
+## Starting the server
+
+```bash
+pygira-gpa-mcp            # runs over stdio, the default MCP transport for a local tool
+```
+
+Point an MCP client at this command. No flags, no config file: every parameter (file paths,
+host, credentials-by-reference) is passed per tool call.
+
+## The three ways a session can end
+
+1. `gpa_save_file` — write to a new local path. The original source file is never touched.
+2. `gpa_preview_upload` → `gpa_upload_to_x1` — program the real X1 the project came from.
+3. `gpa_close_session` — discard everything, no write anywhere.
+
+A session that is neither saved nor uploaded before the server process exits is simply
+gone — there is no autosave and no "did you mean to discard this?" prompt, because there is
+no persistence layer to prompt from. Decide which of the three endings you want before you
+start editing.
+
+## Good pattern 1: add a light to an existing room, save as a new file
+
+```jsonc
+// 1. Open the project
+gpa_open_file(path="/Users/pd/gpa/W16 Oben.gpa")
+// -> {"session_id": "3fa8…", "summary": {"name": "W16 Oben", "entities": 842, ...}}
+
+// 2. Find the room id -- do not guess it from a name string
+gpa_list_rooms(session_id="3fa8…")
+// -> [{"id": "abd9be1c-...", "name": "Wohnzimmer", "subtype": "Room", "parent_path": "..."},
+//     {"id": "9ce7efd9-...", "name": "Küche", "subtype": "Room", "parent_path": "..."}, ...]
+
+// 3. Trades are typedelements too, found the same way -- "Licht", "Beschattung",
+//    "Temperatur", "Schalten" are the common ones in a real project
+gpa_list_rooms(session_id="3fa8…")   # trades live under a different parent; same tool,
+                                       # filter client-side on name if you only know "Licht"
+
+// 4. Add the function
+gpa_add_function(
+  session_id="3fa8…",
+  channel_type_urn="de.gira.schema.channels.Switch",
+  name="Küche Arbeitslicht",
+  room_id="9ce7efd9-...",       # Küche, from step 2
+  trade_id="<Licht trade id>",
+  bindings=[
+    {"slot_name": "OnOff", "read_write_ga": 2305, "dpt_knx": "1.001 DPT_Switch"}
+  ]
+)
+// -> {"channelview_id": "f1a2…"}
+
+// 5. Always check before saving -- this mirrors GPA's own "Prüfung" button
+gpa_check(session_id="3fa8…")
+// -> {"count": 0, "findings": []}    # clean; a non-empty "findings" lists each problem
+//                                      with its GPA source class and exact message
+
+// 6. Save to a NEW file, never over the source
+gpa_save_file(session_id="3fa8…", path="/Users/pd/gpa/W16 Oben - mit Arbeitslicht.gpa")
+// -> {"path": "...", "size": 14230112}
+```
+
+Group addresses are **integers**, not `"1/1/1"` strings: `ga = (main << 11) | (mid << 8) |
+sub`. `2305` above is `1/1/1` (`(1<<11)|(1<<8)|1`). Compute it yourself or ask the project's
+own group address list for the integer the xknx/ETS tool already assigned — never invent one.
+
+## Good pattern 2: a switch whose status comes back on a different address
+
+Many real KNX switches write a command to one group address but a device echoes the actual
+state on a *separate* one. Binding both the same GA as "status" when the device doesn't
+actually send there would leave GPA's "Initialwert: Vom KNX Bus lesen" requesting a value
+nothing answers. Get this from the KNX project (xknx-editor, ETS, whatever produced the GA
+list) **before** calling `gpa_add_function`, not after:
+
+```jsonc
+gpa_add_function(
+  session_id="3fa8…",
+  channel_type_urn="de.gira.schema.channels.Switch",
+  name="Wohnen Esstisch",
+  room_id="abd9be1c-...",
+  trade_id="<Licht trade id>",
+  bindings=[
+    {
+      "slot_name": "OnOff",
+      "read_write_ga": 2304,      // 1/1/0: the switch command
+      "status_ga": 3072,          // 1/4/0: a REAL status GA some device echoes on
+      "dpt_knx": "1.001 DPT_Switch"
+    }
+  ]
+)
+```
+
+Only pass `status_ga` when you have confirmed (from the KNX project itself) that some device
+com-object actually sends on it with its own `read` flag set. A status GA that exists only as
+a name with no real sender produces a GPA datapoint that waits forever for a reply that never
+comes — silent until someone notices the UI never updates.
+
+## Good pattern 3: a write-only command slot (e.g. a blind's step/stop)
+
+A shutter's "Step-Up-Down" slot is a pure command: GPA writes to it, nothing reads it back.
+Mark it `write_only`, not just "no status_ga":
+
+```jsonc
+gpa_add_function(
+  session_id="3fa8…",
+  channel_type_urn="de.gira.schema.channels.BlindWithPos",
+  name="Küche Fenster 1",
+  room_id="9ce7efd9-...",
+  trade_id="<Beschattung trade id>",
+  bindings=[
+    {"slot_name": "Up-Down", "read_write_ga": 4352, "dpt_knx": "1.008 DPT_UpDown"},
+    {"slot_name": "Step-Up-Down", "read_write_ga": 4608, "dpt_knx": "1.007 DPT_Step",
+     "write_only": true}
+    // Position and Movement left out entirely -- see "when to leave a slot unbound" below
+  ]
+)
+```
+
+`BLIND_WITH_POS` has five slots (`Step-Up-Down`, `Up-Down`, `Movement`, `Position`,
+`Slat-Position`); binding any subset is fine and matches GPA's own behaviour for a channel
+with `AssignmentType="Datapoint"`. The channel type URNs this server knows, from
+`pygira.gpa.templates.TEMPLATES`:
+
+| `channel_type_urn` | Slots |
+|---|---|
+| `de.gira.schema.channels.Switch` | `OnOff` |
+| `de.gira.schema.channels.BlindWithPos` | `Step-Up-Down`, `Up-Down`, `Movement`, `Position`, `Slat-Position` |
+| `de.gira.schema.channels.KNX.HeatingCoolingSwitchable` | `Set-Point`, `Mode`, `Status`, `Presence`, `Heating`, `Cooling`, `Heat-Cool`, `OnOff`, `Current` |
+| `de.gira.schema.channels.KNX.Dimmer` | `OnOff`, `Shift`, `Brightness` |
+| `de.gira.schema.channels.Temperature` | `Temperature` |
+
+An unknown URN is refused immediately with the full list of known ones in the error message
+— `gpa_add_function` never silently falls back to a default template.
+
+## When to leave a slot unbound
+
+Not every slot needs a group address, and inventing one is worse than leaving it empty.
+`BlindWithPos`'s `Movement` slot is a real example: it is documented as "the drive is
+currently moving", but a real project may only have end-position sensors
+("Status oben"/"Status unten") and a position percentage, neither of which actually means
+"moving right now". Binding one of those anyway would show the wrong state in GPA. The rule
+that was actually followed building a real project with this library: only bind a slot when
+you have a specific group address for *that exact* signal, confirmed against the KNX project
+itself — never approximate with an address that measures something adjacent.
+
+## Reading the diff before an upload
+
+```jsonc
+gpa_export_from_x1(host="192.168.33.49", username="device",
+                    password_env_var="X1_PASSWORD")
+// -> {"session_id": "9b1c…", "summary": {...}}
+
+// ... edits happen here (gpa_add_function, gpa_remove_function, ...) ...
+
+gpa_preview_upload(session_id="9b1c…", host="192.168.33.49")
+// -> {
+//   "host": "192.168.33.49",
+//   "check_findings": [],
+//   "diff": {"added": ["Küche Arbeitslicht"], "removed": []},
+//   "confirmation_token": "9b1c…:192.168.33.49:1:0"
+// }
+```
+
+Read the `diff` before doing anything else. `"added": ["Küche Arbeitslicht"]` should match
+what was actually asked for — if it lists something unexpected, something upstream added a
+function nobody wanted, and the right move is `gpa_remove_function` and a fresh preview, not
+uploading anyway. An empty `diff` on a session you believe you edited means the edit tool
+call itself didn't take effect — check its return value, not the preview.
+
+```jsonc
+gpa_upload_to_x1(
+  session_id="9b1c…",
+  host="192.168.33.49",
+  username="device",
+  password_env_var="X1_PASSWORD",
+  confirmation_token="9b1c…:192.168.33.49:1:0"   // copied EXACTLY from the preview
+)
+// -> {"host": "192.168.33.49", "diff": {...}, "device_message": "OK"}
+```
+
+## What a rejected preview/upload looks like, and why
+
+```jsonc
+// Edited the project, then tried to reuse an OLD token:
+gpa_upload_to_x1(session_id="9b1c…", host="192.168.33.49", ...,
+                  confirmation_token="9b1c…:192.168.33.49:1:0")
+// -> InvalidInputError: "confirmation_token does not match the current session/host/diff;
+//     call gpa_preview_upload again (it is invalidated by any edit made since)"
+```
+
+This is not a bug to work around by recomputing the token yourself — the token's whole job
+is to make a stale preview unusable. Call `gpa_preview_upload` again, read the new diff, then
+upload with *that* token.
+
+```jsonc
+// Session came from exporting 192.168.33.49, but the call names a different host:
+gpa_preview_upload(session_id="9b1c…", host="10.0.0.5")
+// -> InvalidInputError: "this session was exported from '192.168.33.49', not '10.0.0.5';
+//     pass allow_different_source=true to override"
+```
+
+This is the server catching "wrong device" before any write is attempted. Overriding with
+`allow_different_source=true` is for the deliberate case (cloning one X1's project onto
+another), not something to pass reflexively when the error appears — confirm the target is
+actually intended first.
+
+```jsonc
+// gpa_check still finds an error-level issue:
+gpa_preview_upload(session_id="9b1c…", host="192.168.33.49")
+// -> InvalidInputError: "1 error-level finding(s) from gpa_check must be fixed before an
+//     upload preview can be confirmed: [\"Parameter 'datapoint' of 'Ausgang' has no value.\"]"
+```
+
+Fix the finding `gpa_check` names (it includes the GPA source class and exact message) before
+retrying the preview — do not add `app_data_reset=true` or any other flag hoping it bypasses
+validation; it does not, and app data reset is unrelated to a logic validation error.
+
+## Common mistakes this server is built to catch
+
+- **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are
+  UUIDs generated per project; the same room name in two different `.gpa` files has two
+  different ids.
+- **Passing a group address as a string like `"1/1/0"`.** `read_write_ga` and `status_ga`
+  are integers. Convert with `(main << 11) | (mid << 8) | sub` first.
+- **Treating `status_ga` as optional decoration.** Omitting it when a real status GA exists
+  leaves GPA's own UI showing "Initialwert: Kein" when it should show "Vom KNX Bus lesen" —
+  the function will work, but a device restart will not refresh its displayed state.
+- **Calling `gpa_upload_to_x1` without a fresh `gpa_preview_upload` right before it.** The
+  token is deliberately single-use for one exact diff; treat a preview as "I am about to
+  upload this diff right now", not "I checked once a while ago".
+- **Assuming `gpa_save_file` overwrites the file `gpa_open_file` read from.** It never does;
+  state the output path explicitly every time.

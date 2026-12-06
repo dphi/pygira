@@ -66,6 +66,9 @@ time of writing); an unknown URN raises `InvalidInputError` listing the known on
   rewrites or deletes anything the caller did not ask for by id. `gpa_save_file` only ever
   writes to the path given in that call.
 
+See `docs/gpa-mcp-usage.md` for worked examples of good usage, the common mistakes the server
+is built to catch, and what a rejected preview/upload looks like and why.
+
 ## What is deliberately not built yet
 
 - Upload for G1 or TKS-IP (neither carries a GPA project the same way the X1 does; X1-only

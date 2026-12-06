@@ -7,6 +7,10 @@ place (same pattern as the ``gpa_generate_*`` scripts: ``GpaProject`` buffers wr
 only re-parses them on the next ``GpaProject(project.to_bytes())``, which these tools do for
 you after every edit so IDs returned from one call are valid in the next).
 
+See docs/gpa-mcp-usage.md for worked, verified examples of a good session (open -> inspect
+-> edit -> check -> save/upload) and the mistakes this server is built to catch -- this
+module's own docstrings describe *what* each tool does, not how to use the set well together.
+
 Security boundaries (see docs/gpa-mcp-design.md for the full rationale):
 - No tool accepts a password directly. ``gpa_export_from_x1``/``gpa_upload_to_x1`` take a
   ``password_env_var`` naming an environment variable the server process already has, never
