@@ -405,4 +405,57 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
     return cv_id
 
 
-__all__ = ["SlotBinding", "add_function"]
+def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: C901 - one
+    # pass over a small, fixed set of related entity kinds; splitting would scatter it.
+    """Remove a function and everything that only exists to support it.
+
+    Removes the ``ChannelView`` itself, its ``DataPointView`` children, every
+    ``KnxDataPoint`` linked to one of those via a ``cv2kd`` association (and that
+    association), and every other association that references the channelview directly
+    (``cv2pdc``, ``cv2ftc``, ``l2cv``, ``tr2cv``, ``cv2u``, ...). The channelview's
+    ``FunctionTimer`` channel and the room/trade ``typedelement``s are themselves left
+    alone -- removing a function must free its timer channel back to the pool, not delete
+    the pool slot, and must not touch the room/trade it was filed under.
+
+    Safe to call on a function this module created or on a hand-built one; GPA's own
+    export uses the same entity/association shapes either way (confirmed by reading a real
+    project, see ``docs/gpa-source-analysis.md``). Does not validate the project
+    afterwards; call ``check.check_project`` separately if needed.
+    """
+    cv = project.by_id(channelview_id)
+    if cv is None:
+        msg = f"channelview {channelview_id} not found"
+        raise ValueError(msg)
+
+    dpv_ids = {
+        e.id
+        for e in project.entities.values()
+        if e.kind == "datapointviews" and e.parent_path == cv.path.removesuffix(".xml")
+    }
+
+    kdp_ids: set[str] = set()
+    for assoc in list(project.assocs):
+        if assoc.type != "cv2kd":
+            continue
+        ends = {end.category: end.id for end in assoc.ends}
+        if ends.get("datapointview") in dpv_ids:
+            kdp_ids.add(ends["knxdatapoint"])
+            project.remove_member(assoc.path)
+
+    for assoc in list(project.assocs):
+        ends = {end.id for end in assoc.ends}
+        if channelview_id in ends:
+            project.remove_member(assoc.path)
+
+    for dpv_id in dpv_ids:
+        dpv = project.by_id(dpv_id)
+        if dpv is not None:
+            project.remove_member(dpv.path)
+    for kdp_id in kdp_ids:
+        kdp = project.by_id(kdp_id)
+        if kdp is not None:
+            project.remove_member(kdp.path)
+    project.remove_member(cv.path)
+
+
+__all__ = ["SlotBinding", "add_function", "remove_function"]

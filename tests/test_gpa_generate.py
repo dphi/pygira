@@ -4,7 +4,7 @@ from __future__ import annotations
 from lxml import etree
 
 from pygira.gpa import GpaProject, check_project
-from pygira.gpa.generate import SlotBinding, add_function
+from pygira.gpa.generate import SlotBinding, add_function, remove_function
 from pygira.gpa.templates import BLIND_WITH_POS, SWITCH
 from tests.test_gpa_reader import _build
 
@@ -179,3 +179,72 @@ def test_association_carries_selfurl_gpa_requires_on_import() -> None:
     for path in assoc_paths:
         root = etree.fromstring(p._replaced[path])  # noqa: SLF001
         assert root.get("selfurl") == path.removesuffix(".assoc")
+
+
+def test_remove_function_drops_channelview_datapoints_and_links() -> None:
+    """remove_function must undo everything add_function created: the channelview, its
+    datapointviews, their knxdatapoints, and every association touching any of those -
+    including the room/trade links, device link and function-timer link - but must leave
+    the room, trade and FunctionTimer channel entities themselves untouched so the timer
+    slot goes back to the free pool."""
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    remove_function(q, cv_id)
+    r = GpaProject(q.to_bytes())
+
+    assert r.by_id(cv_id) is None
+    assert not [d for d in r.knx_datapoints() if d.name == "Testlicht OnOff"]
+    assert not [
+        e
+        for e in r.entities.values()
+        if e.kind == "datapointviews"
+        and e.path.startswith(f"projects/${r.project.id}/channelviews/${cv_id}/")
+    ]
+    assert not r.assocs_of(cv_id)
+    # room and trade typedelements, and the function timer pool, are untouched
+    assert r.by_id("room1") is not None
+    assert r.by_id("trade1") is not None
+    assert {e.id for e in r.of_kind("channels")} == {"c1", "ft1", "ft2"}
+
+
+def test_removed_function_timer_channel_is_free_again() -> None:
+    """After remove_function, a new add_function must be able to reuse the freed
+    FunctionTimer channel - the pool has only 2 slots in the test fixture, so this also
+    guards against remove_function leaving a stale cv2ftc association behind."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="A",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    cv_b = add_function(
+        p,
+        SWITCH,
+        name="B",
+        bindings=[SlotBinding("OnOff", 2049, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    remove_function(q, cv_b)
+    r = GpaProject(q.to_bytes())
+    # both pool slots free except the one still used by "A"; this must not raise
+    add_function(
+        r,
+        SWITCH,
+        name="C",
+        bindings=[SlotBinding("OnOff", 2050, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
