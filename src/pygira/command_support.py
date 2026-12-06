@@ -105,6 +105,8 @@ PATH_SUPPORT: dict[tuple[str, ...], DeviceSupport] = {
     ("firmware", "check"): G1_X1,
     ("firmware", "upgrade"): ALL_DEVICES,
     ("gds",): G1,
+    ("gpa",): LOCAL,
+    ("gpa", "check"): LOCAL,
     ("logging",): G1_X1,
     ("logs",): ALL_DEVICES,
     ("network",): ALL_DEVICES,
