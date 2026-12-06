@@ -61,28 +61,43 @@ def ga(main: int, mid: int, sub: int) -> int:
     return (main << 11) | (mid << 8) | sub
 
 
-def _switch(
-    project: GpaProject, room: str, name: str, address: int, trade: str = TRADE_LICHT
+def _switch(  # noqa: PLR0913, PLR0917
+    project: GpaProject,
+    room: str,
+    name: str,
+    address: int,
+    trade: str = TRADE_LICHT,
+    status_ga: int | None = None,
 ) -> None:
     add_function(
         project,
         SWITCH,
         name=name,
-        bindings=[SlotBinding("OnOff", address, DPT_SWITCH)],
+        bindings=[SlotBinding("OnOff", address, DPT_SWITCH, status_ga=status_ga)],
         room_id=room,
         trade_id=trade,
     )
 
 
-def _dimmer(project: GpaProject, room: str, name: str, onoff: int, shift: int, level: int) -> None:  # noqa: PLR0913, PLR0917
+def _dimmer(  # noqa: PLR0913, PLR0917
+    project: GpaProject,
+    room: str,
+    name: str,
+    onoff: int,
+    shift: int,
+    level: int,
+    *,
+    onoff_status: int | None = None,
+    level_status: int | None = None,
+) -> None:
     add_function(
         project,
         DIMMER,
         name=name,
         bindings=[
-            SlotBinding("OnOff", onoff, DPT_SWITCH),
+            SlotBinding("OnOff", onoff, DPT_SWITCH, status_ga=onoff_status),
             SlotBinding("Shift", shift, DPT_DIM, write_only=True),
-            SlotBinding("Brightness", level, DPT_SCALING),
+            SlotBinding("Brightness", level, DPT_SCALING, status_ga=level_status),
         ],
         room_id=room,
         trade_id=TRADE_LICHT,
@@ -148,10 +163,30 @@ def _create_rooms(project: GpaProject) -> tuple[GpaProject, dict[str, str]]:
 def _add_wohnzimmer(project: GpaProject) -> None:
     w = ROOM_WOHNZIMMER
     _switch(project, w, "Wohnen Licht Raumschaltung", ga(1, 0, 10))
+    # Status GAs confirmed real and linked via project_get_ga_assignments (2026-12-06):
+    # Wohnen Steckdose has a status GA (1/4/2) but it was not checked for a device link in
+    # this pass, so it stays unbound; Esstisch/Lichterkette's OnOff+Brightness status GAs
+    # (1/4/0, 1/3/0, 1/4/1) are confirmed linked with Read already enabled on the device.
     _switch(project, w, "Wohnen Steckdose", ga(1, 1, 2), trade=TRADE_SCHALTEN)
     # Esstisch/Lichterkette have an unused dim GA each, so they get Dimmer instead of Switch.
-    _dimmer(project, w, "Wohnen Esstisch", ga(1, 1, 0), ga(1, 2, 0), ga(1, 3, 0))
-    _dimmer(project, w, "Wohnen Lichterkette", ga(1, 1, 1), ga(1, 2, 1), ga(1, 3, 1))
+    _dimmer(
+        project,
+        w,
+        "Wohnen Esstisch",
+        ga(1, 1, 0),
+        ga(1, 2, 0),
+        ga(1, 3, 0),
+        onoff_status=ga(1, 4, 0),
+    )
+    _dimmer(
+        project,
+        w,
+        "Wohnen Lichterkette",
+        ga(1, 1, 1),
+        ga(1, 2, 1),
+        ga(1, 3, 1),
+        onoff_status=ga(1, 4, 1),
+    )
     _blind(project, w, "Wohnen Fenster 1", ga(2, 1, 0), ga(2, 2, 0), ga(2, 5, 0))
     _blind(project, w, "Wohnen Fenster 2", ga(2, 1, 1), ga(2, 2, 1), ga(2, 5, 1))
     _blind(project, w, "Wohnen Fenster 3", ga(2, 1, 2), ga(2, 2, 2), ga(2, 5, 2))
@@ -162,6 +197,8 @@ def _add_wohnzimmer(project: GpaProject) -> None:
 
 def _add_other_rooms(project: GpaProject, rooms: dict[str, str]) -> None:
     k = rooms["Küche"]
+    # Küche Deckenlicht's OnOff (1/1/8) and its own Status (1/4/8) have no device link yet
+    # (confirmed 2026-12-06), so no onoff_status; Brightness (1/3/7) is confirmed linked.
     _dimmer(project, k, "Küche Deckenlicht", ga(1, 1, 8), ga(1, 2, 7), ga(1, 3, 7))
     _switch(project, k, "Küche Arbeitslicht", ga(1, 1, 9))
     _switch(project, k, "Küche Essplatz", ga(1, 1, 10))
@@ -171,7 +208,17 @@ def _add_other_rooms(project: GpaProject, rooms: dict[str, str]) -> None:
     _heating(project, k, "Küche Heizung", 1)
 
     s = ROOM_SCHLAFZIMMER
-    _dimmer(project, s, "Schlafzimmer Deckenlicht", ga(1, 1, 16), ga(1, 2, 13), ga(1, 3, 13))
+    # Brightness itself (1/3/13) is confirmed linked and readable, same GA for read+write
+    # (the default ReadGroupAddress), so no separate level_status is needed here.
+    _dimmer(
+        project,
+        s,
+        "Schlafzimmer Deckenlicht",
+        ga(1, 1, 16),
+        ga(1, 2, 13),
+        ga(1, 3, 13),
+        onoff_status=ga(1, 4, 16),
+    )
     _blind(project, s, "Schlafzimmer Fenster 1", ga(2, 1, 14), ga(2, 2, 14), ga(4, 0, 14))
     _heating(project, s, "Schlafzimmer Heizung", 2)
 
@@ -182,7 +229,18 @@ def _add_other_rooms(project: GpaProject, rooms: dict[str, str]) -> None:
     _heating(project, b, "Bad/WC Heizung", 4)
 
     a = ROOM_ARBEITSZIMMER
-    _dimmer(project, a, "Büro Deckenlicht", ga(1, 1, 34), ga(1, 2, 25), ga(1, 3, 25))
+    # Büro Deckenlicht's OnOff status (1/4/34) is confirmed linked; its Brightness (1/3/25)
+    # has no device link, so it stays at the default (no separate status, no read enabled
+    # beyond the write GA itself since that GA is also unconfirmed as readable).
+    _dimmer(
+        project,
+        a,
+        "Büro Deckenlicht",
+        ga(1, 1, 34),
+        ga(1, 2, 25),
+        ga(1, 3, 25),
+        onoff_status=ga(1, 4, 34),
+    )
     _switch(project, a, "Büro Arbeitslicht", ga(1, 1, 35))
     _blind(project, a, "Büro Fenster", ga(2, 1, 18), ga(2, 2, 18), ga(4, 0, 18))
     _heating(project, a, "Büro Heizung", 6)
@@ -190,16 +248,27 @@ def _add_other_rooms(project: GpaProject, rooms: dict[str, str]) -> None:
     _switch(project, ROOM_BALKON, "Balkon Wandleuchte", ga(1, 1, 33))
     _blind(project, ROOM_BALKON, "Balkon Markise", ga(2, 1, 17), ga(2, 2, 17))
 
+    # Flur Eingang Licht (1/4/31) and Flur Deckenlicht (1/4/32) status GAs confirmed linked.
     f = rooms["Flur"]
-    _switch(project, f, "Flur Eingang Licht", ga(1, 1, 31))
-    _switch(project, f, "Flur Deckenlicht", ga(1, 1, 32))
+    _switch(project, f, "Flur Eingang Licht", ga(1, 1, 31), status_ga=ga(1, 4, 31))
+    _switch(project, f, "Flur Deckenlicht", ga(1, 1, 32), status_ga=ga(1, 4, 32))
     _blind(project, f, "Flur Balkontür Jalousie", ga(2, 1, 19), ga(2, 2, 19), ga(4, 0, 19))
     _blind(project, f, "Flur Jalousie 1.1.31", ga(2, 1, 20), ga(2, 2, 20), ga(4, 0, 20))
     _heating(project, f, "Flur Heizung", 5)
 
+    # Grünes Zimmer Strahler status (1/4/3) and Deckenlicht OnOff+Brightness status
+    # (1/4/17, 1/3/14) confirmed linked; Bett/Schreibtisch have no status GA link.
     g = rooms["Grünes Zimmer"]
-    _switch(project, g, "Grünes Zimmer Strahler", ga(1, 1, 3))
-    _dimmer(project, g, "Grünes Zimmer Deckenlicht", ga(1, 1, 17), ga(1, 2, 14), ga(1, 3, 14))
+    _switch(project, g, "Grünes Zimmer Strahler", ga(1, 1, 3), status_ga=ga(1, 4, 3))
+    _dimmer(
+        project,
+        g,
+        "Grünes Zimmer Deckenlicht",
+        ga(1, 1, 17),
+        ga(1, 2, 14),
+        ga(1, 3, 14),
+        onoff_status=ga(1, 4, 17),
+    )
     _switch(project, g, "Grünes Zimmer Bett", ga(1, 1, 18))
     _switch(project, g, "Grünes Zimmer Schreibtisch", ga(1, 1, 19))
     _blind(project, g, "Grünes Zimmer Fenster", ga(2, 1, 3), ga(2, 2, 3), ga(4, 0, 3))
