@@ -1,0 +1,408 @@
+"""Add KNX-backed functions to a GPA project, from group addresses.
+
+A GPA function has two parts, kept separate by GPA itself (confirmed in a real project, see
+``docs/gpa-source-analysis.md``):
+
+* a ``channelview`` ("Links", "Alle Jalousien", ...): the visible function, with
+  ``datapointview`` children for each slot of its channel type (``templates.py``);
+* a ``knxdatapoint`` under the device's single ``KnxGaChannel``: the actual KNX binding
+  (read/write/listener group address, DPT), one per bound slot.
+
+They are linked two ways, both required for GPA's UI to show the binding (confirmed against
+a GPA 6.1.2 export where the user linked "Grün" by hand, 2026-12-06): a ``cv2kd`` association
+under the ``knxdatapoint``'s own path, and the ``DataPointView.DataPointUrn`` field set to
+``urn:gds:dp:<Device.LogicalName>.<Subdevice.LogicalName>:<channel EntityName>:
+<KnxDataPoint.LogicalName>``.
+
+A function also needs a ``cv2pdc`` association to its device (``ChannelMappingCompleterService``
+looks the device up this way and crashes with a NullReferenceException otherwise) and, when
+``SupportsTimer="True"``, exactly one ``cv2ftc`` association to a free slot in the project's
+fixed ``FunctionTimer`` channel pool (``Channelview2FunctionTimerReferenceRule`` flags any
+other count on open). Each KnxDataPoint also needs ``ValueTypeUrn``/``ValueSubtypeUrn`` set
+from its datapoint type (``templates.VALUE_TYPE_URNS``); GPA's project integrity check rejects
+an empty ``ValueTypeUrn``. All of the above was found by reading real GPA 6.1.2 import logs
+and a hand-linked export, see ``docs/gpa-source-analysis.md``.
+
+A function is also invisible in the room/trade UI without two more associations, confirmed
+against a real project's ``locationchannelviews``/``tradechannelviews`` folders (2026-12-06):
+an ``l2cv`` association under the room's (``typedelement``, e.g. "Wohnzimmer")
+``locationchannelviews`` folder, and a ``tr2cv`` association under the matching trade's
+(``typedelement``, e.g. "Licht"/"Beschattung"/"Temperatur") ``tradechannelviews`` folder. GPA
+does not reject an import missing these (no validator fires), it just never shows the function
+anywhere in "Gebäude und Geräte" -- it silently exists but is unreachable in the UI. Without an
+explicit room/trade id, ``add_function`` has no way to know where to place the function, so
+both are now required arguments.
+
+This module only adds new entities; it never edits or removes anything existing.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from typing import TYPE_CHECKING, NamedTuple
+
+from lxml import etree
+
+from pygira.gpa.templates import VALUE_TYPE_URNS
+
+if TYPE_CHECKING:
+    from pygira.gpa.reader import Entity, GpaProject
+    from pygira.gpa.templates import ChannelTemplate
+
+NS = "http://service.schema.gira.de/configuration"
+_KNX_GA_CHANNEL_URN = "de.gira.schema.channels.KnxGaChannel"
+
+
+class SlotBinding(NamedTuple):
+    """One channel slot bound to a group address.
+
+    ``write_only`` marks a command slot such as Step-Up-Down: GPA writes to the group address
+    but does not also read from or listen on it.
+    """
+
+    slot_name: str
+    read_write_ga: int | None = None
+    dpt_knx: str = ""
+    """GPA's ``DataTypeKnxString``, e.g. ``"1.001 DPT_Switch"``; pass "" to default from the
+    datapoint's own ``DataPointTypeUrn`` (fine for most cases; override for an unusual mapping)."""
+    write_only: bool = False
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+_FUNCTION_TIMER_CHANNEL_URN = "de.gira.schema.channels.FunctionTimer"
+
+
+def _used_function_timer_channels(project: GpaProject) -> set[str]:
+    used = {
+        end.id
+        for a in project.assocs
+        if a.type == "cv2ftc"
+        for end in a.ends
+        if end.category == "channel"
+    }
+    for path, data in project._replaced.items():  # noqa: SLF001 - no public "new assocs" API
+        if path.endswith(".assoc") and b'uaid="cv2ftc"' in data:
+            root = etree.fromstring(data)
+            used.update(
+                end.get("uid", "") for end in root if end.get("cat") == "channel" and end.get("uid")
+            )
+    return used
+
+
+def _free_function_timer_channel(project: GpaProject) -> Entity:
+    """Return an unused ``FunctionTimer`` channel from the project's fixed pool.
+
+    GPA pre-creates a fixed pool of these per device (like its ``VAR-Channel`` pool); a
+    ``ChannelView`` with ``SupportsTimer="True"`` must own exactly one via a ``cv2ftc``
+    association, or ``Channelview2FunctionTimerReferenceRule`` flags it on open (confirmed
+    against a GPA 6.1.2 project integrity check, 2026-12-06).
+    """
+    used = _used_function_timer_channels(project)
+    free = (
+        e
+        for e in project.entities.values()
+        if e.kind == "channels"
+        and e.get("ChannelTypeUrn") == _FUNCTION_TIMER_CHANNEL_URN
+        and e.id not in used
+    )
+    channel = next(free, None)
+    if channel is None:
+        msg = "project has no free FunctionTimer channel left in its pool"
+        raise ValueError(msg)
+    return channel
+
+
+def _knx_ga_channel(project: GpaProject) -> Entity:
+    channel = next(
+        (
+            e
+            for e in project.entities.values()
+            if e.kind == "channels" and e.get("ChannelTypeUrn") == _KNX_GA_CHANNEL_URN
+        ),
+        None,
+    )
+    if channel is None:
+        msg = "project has no KnxGaChannel; GPA creates one per KNX device automatically"
+        raise ValueError(msg)
+    return channel
+
+
+def _device_id_of(path: str) -> str:
+    """Return the device id a ``.../devices/$<id>/...`` path belongs to."""
+    match = re.search(r"/devices/\$([^/]+)", path)
+    if match is None:
+        msg = f"path has no /devices/$<id>/ segment: {path}"
+        raise ValueError(msg)
+    return match.group(1)
+
+
+def _gds_datapoint_urn(
+    project: GpaProject, device_id: str, channel_name: str, logical_name: str
+) -> str:
+    """Build the ``urn:gds:dp:...`` GPA puts in ``DataPointView.DataPointUrn``.
+
+    Format confirmed by reading a GPA 6.1.2 export where the user linked a datapoint by hand
+    in the UI (2026-12-06): ``urn:gds:dp:<Device.LogicalName>.<Subdevice.LogicalName>:
+    <channel EntityName>:<KnxDataPoint.LogicalName>``.
+    """
+    device = project.by_id(device_id)
+    if device is None:
+        msg = f"device {device_id} not found"
+        raise ValueError(msg)
+    device_prefix = device.path.removesuffix(".xml") + "/subdevices/"
+    subdevice = next(
+        (
+            e
+            for e in project.entities.values()
+            if e.kind == "subdevices" and e.path.startswith(device_prefix)
+        ),
+        None,
+    )
+    if subdevice is None:
+        msg = f"no subdevice found under device {device_id}"
+        raise ValueError(msg)
+    device_logical = device.get("LogicalName") or device.name
+    subdevice_logical = subdevice.get("LogicalName") or subdevice.name
+    return f"urn:gds:dp:{device_logical}.{subdevice_logical}:{channel_name}:{logical_name}"
+
+
+def _entity_xml(
+    tag: str, entity_id: str, name: str, fields: dict[str, str], *, empty: tuple[str, ...] = ()
+) -> bytes:
+    """Build a minimal entity XML document.
+
+    ``empty`` names self-closing elements with no text (GPA writes e.g.
+    ``<conf:ParameterSets />`` for an unused collection).
+    """
+    body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+    body += "".join(f"<conf:{k} />" for k in empty)
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<conf:{tag} xmlns:conf="{NS}">'
+        f"<conf:EntityId>{entity_id}</conf:EntityId>"
+        f"<conf:EntityName>{name}</conf:EntityName>"
+        f"{body}"
+        f"</conf:{tag}>"
+    )
+    return xml.encode("utf-8")
+
+
+def _assoc_xml(
+    self_url: str, assoc_id: str, uaid: str, end1: tuple[str, str, str], end2: tuple[str, str, str]
+) -> bytes:
+    """Build an association document.
+
+    GPA's ``ProjectIdPatcher`` requires ``selfurl`` to equal the association's own path
+    (without the ``.assoc`` suffix) on import; a real project always carries it, confirmed
+    against the GPA 6.1.2 import log.
+    """
+
+    def end(e: tuple[str, str, str]) -> str:
+        href, cat, uid = e
+        return f'<End href="{href}" cat="{cat}" uid="{uid}" />'
+
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<Association uaid="{uaid}" uid="{assoc_id}" selfurl="{self_url}" '
+        f'removable="true" xmlns="{NS}">{end(end1)}{end(end2)}</Association>'
+    )
+    return xml.encode("utf-8")
+
+
+def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting would scatter
+    # the per-fix comments that explain why each association/field exists.
+    project: GpaProject,
+    template: ChannelTemplate,
+    *,
+    name: str,
+    bindings: list[SlotBinding],
+    room_id: str,
+    trade_id: str,
+) -> str:
+    """Add one function (channelview + its bound knxdatapoints) to ``project``.
+
+    ``bindings`` may cover any subset of ``template``'s slots; unlisted slots are left out,
+    matching GPA's own behaviour for a channel with ``AssignmentType="Datapoint"``.
+
+    ``room_id``/``trade_id`` are the entity ids of the room and trade ``typedelement``s (e.g.
+    "Wohnzimmer", "Licht") the function should appear under in "Gebäude und Geräte"; without
+    these GPA accepts the import but never shows the function anywhere (see module docstring).
+
+    Returns the new channelview's entity id.
+    """
+    project_path = f"projects/${project.project.id}"
+    cv_id = _new_id()
+    cv_path = f"{project_path}/channelviews/${cv_id}"
+    project.set_member(
+        f"{cv_path}.xml",
+        _entity_xml(
+            "ChannelView",
+            cv_id,
+            name,
+            {
+                "LogicalName": f"{template.channel_type_urn.rsplit('.', 1)[-1]}-{cv_id[:8]}",
+                "Urn": template.function_urn,
+                "ChannelTypeId": template.channel_type_urn,
+                "ChannelTypeUrn": template.channel_type_urn,
+                "ChannelUrn": "",
+                "FullName": template.full_name,
+                "SmartIndex": "1",
+                "IconId": template.icon_id,
+                "AssignmentType": "Datapoint",
+                "AssignmentSelection": "Datapoint",
+                "UserRestricted": "True",
+                "SupportsTimer": "True",
+            },
+            empty=("FunctionParameters", "ParameterSets", "DatapointFilterId"),
+        ),
+    )
+    ga_channel = _knx_ga_channel(project)
+    ga_channel_path = ga_channel.path.removesuffix(".xml")
+    device_id = _device_id_of(ga_channel.path)
+    device_path = ga_channel.path[: ga_channel.path.index("/subdevices/")]
+    pdc_assoc_id = _new_id()
+    pdc_assoc_path = f"{cv_path}/devices/${pdc_assoc_id}"
+    project.set_member(
+        f"{pdc_assoc_path}.assoc",
+        _assoc_xml(
+            pdc_assoc_path,
+            pdc_assoc_id,
+            "cv2pdc",
+            (cv_path, "channelview", cv_id),
+            (device_path, "device", device_id),
+        ),
+    )
+    timer_channel = _free_function_timer_channel(project)
+    ftc_assoc_id = _new_id()
+    ftc_assoc_path = f"{cv_path}/functiontimerchannels/${ftc_assoc_id}"
+    project.set_member(
+        f"{ftc_assoc_path}.assoc",
+        _assoc_xml(
+            ftc_assoc_path,
+            ftc_assoc_id,
+            "cv2ftc",
+            (cv_path, "channelview", cv_id),
+            (timer_channel.path.removesuffix(".xml"), "channel", timer_channel.id),
+        ),
+    )
+    room = project.by_id(room_id)
+    if room is None:
+        msg = f"room typedelement {room_id} not found"
+        raise ValueError(msg)
+    room_path = room.path.removesuffix(".xml")
+    l2cv_assoc_id = _new_id()
+    l2cv_assoc_path = f"{room_path}/locationchannelviews/${l2cv_assoc_id}"
+    project.set_member(
+        f"{l2cv_assoc_path}.assoc",
+        _assoc_xml(
+            l2cv_assoc_path,
+            l2cv_assoc_id,
+            "l2cv",
+            (room_path, "typedelement", room_id),
+            (cv_path, "channelview", cv_id),
+        ),
+    )
+    trade = project.by_id(trade_id)
+    if trade is None:
+        msg = f"trade typedelement {trade_id} not found"
+        raise ValueError(msg)
+    trade_path = trade.path.removesuffix(".xml")
+    tr2cv_assoc_id = _new_id()
+    tr2cv_assoc_path = f"{trade_path}/tradechannelviews/${tr2cv_assoc_id}"
+    project.set_member(
+        f"{tr2cv_assoc_path}.assoc",
+        _assoc_xml(
+            tr2cv_assoc_path,
+            tr2cv_assoc_id,
+            "tr2cv",
+            (trade_path, "typedelement", trade_id),
+            (cv_path, "channelview", cv_id),
+        ),
+    )
+    for index, binding in enumerate(bindings):
+        slot = template.slot(binding.slot_name)
+        if slot is None:
+            msg = f"{template.channel_type_urn} has no slot named {binding.slot_name!r}"
+            raise ValueError(msg)
+        dp_id = _new_id()
+        dp_path = f"{cv_path}/datapointviews/${dp_id}"
+        has_ga = binding.read_write_ga is not None
+        kdp_id = _new_id()
+        kdp_logical_name = f"{name.replace(' ', '')}{slot.name.replace('-', '')}"
+        data_point_urn = (
+            _gds_datapoint_urn(project, device_id, ga_channel.name, kdp_logical_name)
+            if has_ga
+            else ""
+        )
+        project.set_member(
+            f"{dp_path}.xml",
+            _entity_xml(
+                "DataPointView",
+                dp_id,
+                slot.name,
+                {
+                    "LogicalName": slot.name,
+                    "DataPointTypeUrn": slot.datapoint_type_urn,
+                    "DataPointUrn": data_point_urn,
+                    "Index": str(index),
+                },
+            ),
+        )
+        if not has_ga:
+            continue
+        value_types = VALUE_TYPE_URNS.get(slot.datapoint_type_urn)
+        if value_types is None:
+            msg = (
+                f"no ValueTypeUrn mapping for {slot.datapoint_type_urn}; add it to VALUE_TYPE_URNS"
+            )
+            raise ValueError(msg)
+        value_type_urn, value_subtype_urn = value_types
+        kdp_path = f"{ga_channel_path}/knxdatapoints/${kdp_id}"
+        ga = binding.read_write_ga
+        dpt_string = binding.dpt_knx
+        dpt_code = dpt_string.split(" ", 1)[0] if dpt_string else ""
+        project.set_member(
+            f"{kdp_path}.xml",
+            _entity_xml(
+                "KnxDataPoint",
+                kdp_id,
+                f"{name} {slot.name}",
+                {
+                    "LogicalName": kdp_logical_name,
+                    "Enabled": "true",
+                    "Visible": "true",
+                    "ValueTypeUrn": value_type_urn,
+                    "ValueSubtypeUrn": value_subtype_urn,
+                    "DataPointTypeUrn": slot.datapoint_type_urn,
+                    "ReadOperation": "false" if binding.write_only else "true",
+                    "WriteOperation": "true",
+                    "EventOperation": "false" if binding.write_only else "true",
+                    "ReadGroupAddress": "" if binding.write_only else str(ga),
+                    "WriteGroupAddress": str(ga),
+                    "DataTypeKnx": dpt_code,
+                    "DataTypeKnxString": dpt_string,
+                    "SaveValue": "false",
+                    "PermitReadFromBus": "false",
+                },
+            ),
+        )
+        assoc_id = _new_id()
+        assoc_path = f"{kdp_path}/datapointviews/${assoc_id}"
+        project.set_member(
+            f"{assoc_path}.assoc",
+            _assoc_xml(
+                assoc_path,
+                assoc_id,
+                "cv2kd",
+                (f"{kdp_path}", "knxdatapoint", kdp_id),
+                (f"{dp_path}", "datapointview", dp_id),
+            ),
+        )
+    return cv_id
+
+
+__all__ = ["SlotBinding", "add_function"]

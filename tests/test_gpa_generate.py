@@ -1,0 +1,181 @@
+# ruff: noqa: E501
+from __future__ import annotations
+
+from lxml import etree
+
+from pygira.gpa import GpaProject, check_project
+from pygira.gpa.generate import SlotBinding, add_function
+from pygira.gpa.templates import BLIND_WITH_POS, SWITCH
+from tests.test_gpa_reader import _build
+
+
+def test_add_switch_function_roundtrips_and_links() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    cv = next(e for e in q.channel_views() if e.id == cv_id)
+    assert cv.get("ChannelTypeUrn") == "de.gira.schema.channels.Switch"
+    (dp,) = [d for d in q.knx_datapoints() if d.name == "Testlicht OnOff"]
+    assert (dp.read_ga, dp.write_ga, dp.dpt) == (2048, 2048, "1.001")
+
+
+def test_blind_with_pos_allows_partial_slots() -> None:
+    p = GpaProject(_build())
+    add_function(
+        p,
+        BLIND_WITH_POS,
+        name="Sammelbefehl",
+        bindings=[
+            SlotBinding("Up-Down", 4352, "1.008 DPT_UpDown"),
+            SlotBinding("Step-Up-Down", 4608, "1.007 DPT_Step", write_only=True),
+        ],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    names = {d.name for d in q.knx_datapoints()}
+    assert names == {"Sammelbefehl Up-Down", "Sammelbefehl Step-Up-Down"}
+    stop_ga = 4608
+    (step,) = [d for d in q.knx_datapoints() if d.name == "Sammelbefehl Step-Up-Down"]
+    assert step.read_ga is None  # write-only slot
+    assert step.write_ga == stop_ga
+
+
+def test_added_function_has_no_new_check_findings() -> None:
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2585, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    findings = check_project(GpaProject(p.to_bytes()))
+    assert not [f for f in findings if "Testlicht" in (f.node or "")]
+
+
+def test_datapoint_view_carries_gds_urn() -> None:
+    """GPA's UI showed an unlinked field (cv2kd alone was not enough) until the
+    DataPointView.DataPointUrn field was also set, confirmed by reading a GPA 6.1.2 export
+    where the user linked 'Grün' by hand in the UI on 2026-12-06."""
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (dpv,) = [
+        e
+        for e in q.entities.values()
+        if e.kind == "datapointviews"
+        and e.path.startswith(f"projects/${q.project.id}/channelviews/${cv_id}/")
+    ]
+    assert dpv.get("DataPointUrn") == "urn:gds:dp:GiraX1.GIGSRVKX02:KNX-GA-Channel:TestlichtOnOff"
+
+
+def test_knx_datapoint_has_value_type_urn() -> None:
+    """A real GPA 6.1.2 project integrity check rejected an empty ValueTypeUrn on every
+    generated KnxDataPoint ('must not be empty... remove it or ... create it anew'),
+    confirmed on 2026-12-06."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (dp,) = q.knx_datapoints()
+    kdp_entity = next(e for e in q.entities.values() if e.kind == "knxdatapoints" and e.id == dp.id)
+    assert kdp_entity.get("ValueTypeUrn") == "de.gira.schema.valuetypes.Binary"
+    assert kdp_entity.get("ValueSubtypeUrn") == "de.gira.schema.subtypes.Switch"
+
+
+def test_each_function_gets_its_own_function_timer_channel() -> None:
+    """A real GPA 6.1.2 project-open check ('Channelview2FunctionTimerReferenceRule') flags
+    any ChannelView with SupportsTimer=True that does not own exactly one FunctionTimer
+    channel, confirmed on 2026-12-06."""
+    p = GpaProject(_build())
+    cv1 = add_function(
+        p,
+        SWITCH,
+        name="A",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    cv2 = add_function(
+        p,
+        SWITCH,
+        name="B",
+        bindings=[SlotBinding("OnOff", 2049, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    channels = {
+        cv: {
+            end.id for a in q.assocs_of(cv, "cv2ftc") for end in a.ends if end.category == "channel"
+        }
+        for cv in (cv1, cv2)
+    }
+    assert len(channels[cv1]) == 1
+    assert len(channels[cv2]) == 1
+    assert channels[cv1] != channels[cv2]
+
+
+def test_function_is_linked_to_its_device() -> None:
+    """A real GPA 6.1.2 import without a cv2pdc link crashed inside
+    ChannelMappingCompleterService.CompleteChannelMappings -> FunctionService
+    .CreateWhenConditionsMatches with a NullReferenceException, because that service looks
+    up the function's device by a cv2pdc association and gets null (confirmed against a live
+    GPA install on 2026-12-06)."""
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    device_ids = {
+        end.id for a in q.assocs_of(cv_id, "cv2pdc") for end in a.ends if end.category == "device"
+    }
+    assert device_ids == {"d1"}
+
+
+def test_association_carries_selfurl_gpa_requires_on_import() -> None:
+    """A real GPA 6.1.2 import failed with 'The selfurl property is missing' and then
+    'Patch failed' / NullReferenceException for every generated .assoc lacking this
+    attribute (confirmed against a live GPA install on 2026-12-06). ``selfurl`` must equal
+    the association's own path, without the '.assoc' suffix."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    assoc_paths = [p for p in p._replaced if p.endswith(".assoc")]  # noqa: SLF001
+    assert assoc_paths
+    for path in assoc_paths:
+        root = etree.fromstring(p._replaced[path])  # noqa: SLF001
+        assert root.get("selfurl") == path.removesuffix(".assoc")

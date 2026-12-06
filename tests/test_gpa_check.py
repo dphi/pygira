@@ -83,7 +83,7 @@ def test_unknown_group_address_in_datapoint() -> None:
 
 
 def test_real_project_reports_open_output_datapoint() -> None:
-    files = list((Path(__file__).parent.parent / "firmware").glob("*.gpa"))
+    files = list((Path(__file__).parent.parent / "firmware").glob("W16 Oben (*.gpa"))
     if not files:
         pytest.skip("no local .gpa")
     findings = check_project(GpaProject.open(str(files[0])))

@@ -65,12 +65,38 @@ def _build() -> bytes:
             "Test",
             "<conf:Version>6.1.0</conf:Version>",
         ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1.xml": _xml(
+            "Device", "d1", "Gira X1", "<conf:LogicalName>GiraX1</conf:LogicalName>"
+        ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1/subdevices/$s1.xml": _xml(
+            "SubDevice", "s1", "GIGSRVKX02", "<conf:LogicalName>GIGSRVKX02</conf:LogicalName>"
+        ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1/subdevices/$s1/channels/$c1.xml": _xml(
+            "Channel",
+            "c1",
+            "KNX-GA-Channel",
+            "<conf:ChannelTypeUrn>de.gira.schema.channels.KnxGaChannel</conf:ChannelTypeUrn>",
+        ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1/subdevices/$s1/channels/$ft1.xml": _xml(
+            "Channel",
+            "ft1",
+            "Function-Timer-1",
+            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>",
+        ),
+        f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1/subdevices/$s1/channels/$ft2.xml": _xml(
+            "Channel",
+            "ft2",
+            "Function-Timer-2",
+            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>",
+        ),
         f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/knxgroupaddressinformations/$66666666-6666-6666-6666-666666666666.xml": _xml(
             "KnxGroupAddressInformation",
             "66666666-6666-6666-6666-666666666666",
             "Licht",
             "<conf:TypeUrn>DPST-1-1</conf:TypeUrn><conf:GAValue>2585</conf:GAValue>",
         ),
+        f"{P}/typedelements/$room1.xml": _xml("TypedElement", "room1", "Wohnzimmer"),
+        f"{P}/typedelements/$trade1.xml": _xml("TypedElement", "trade1", "Licht"),
         f"{PAGE}.xml": _xml(
             "Logicpage",
             "44444444-4444-4444-4444-444444444444",
@@ -141,7 +167,7 @@ def test_rejects_non_zip_and_empty() -> None:
 
 
 def test_real_project_if_present() -> None:
-    files = list((Path(__file__).parent.parent / "firmware").glob("*.gpa"))
+    files = list((Path(__file__).parent.parent / "firmware").glob("W16 Oben (*.gpa"))
     if not files:
         pytest.skip("no local .gpa")
     s = GpaProject.open(str(files[0])).summary()
@@ -172,7 +198,7 @@ def test_set_field_and_member_changes() -> None:
 
 
 def test_real_project_roundtrip_if_present() -> None:
-    files = list((Path(__file__).parent.parent / "firmware").glob("*.gpa"))
+    files = list((Path(__file__).parent.parent / "firmware").glob("W16 Oben (*.gpa"))
     if not files:
         pytest.skip("no local .gpa")
     src = files[0].read_bytes()
