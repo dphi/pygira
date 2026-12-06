@@ -12,14 +12,15 @@ against one shared ``GpaProject`` object avoids this: each ``add_function`` call
 
 Adds all 41 functions (lights, blinds, heating) across Wohnzimmer, Küche, Schlafzimmer,
 Badezimmer, Arbeitszimmer, Balkon, Flur and Grünes Zimmer, with KNX bindings taken from the
-xknx-editor project. Creates a new "Erdgeschoss" floor with Küche, Flur and Grünes Zimmer
-(the only rooms that did not already exist as GPA locations); the other 5 rooms already
-existed in the base project.
+xknx-editor project. Creates Küche, Flur and Grünes Zimmer directly under the existing
+"Obergeschoss" floor (the only rooms that did not already exist as GPA locations); the
+other 5 rooms already existed there. All rooms stay on one floor per the user's request
+(2026-12-06) -- no separate "Erdgeschoss".
 
 Room-creation gotcha: ``GpaProject.by_id`` only sees entities parsed from the ZIP, so a room
 added via ``add_room`` is invisible until the project is re-opened with
-``GpaProject(project.to_bytes())``. All new floors/rooms are therefore created first (floor,
-re-open, rooms, re-open), and only then are functions added.
+``GpaProject(project.to_bytes())``. New rooms are therefore created first, the project is
+re-opened, and only then are functions added.
 
 Run: uv run python scripts/gpa_generate_complete.py
 """
@@ -36,7 +37,7 @@ FIRMWARE_DIR = Path(__file__).resolve().parent.parent / "firmware"
 BASE_FILE = FIRMWARE_DIR / "W16 Oben (06.12.2026 1635) (06.12.2026 1645) - ohne Passwörter.gpa"
 OUT_FILE = FIRMWARE_DIR / "W16 Oben - Komplett.gpa"
 
-STANDORTBESTIMMUNG = "f11bf1a6-c323-4fa1-b233-47df3f153bee"
+OBERGESCHOSS = "6587bef7-3519-4aba-a2e9-6ef57af85d21"
 ROOM_WOHNZIMMER = "abd9be1c-61f5-474e-b9ff-e8b465d7d844"
 ROOM_SCHLAFZIMMER = "e85bbf4d-e6a8-477b-a7c2-c67bd75167ac"
 ROOM_BADEZIMMER = "54fcbb67-bc64-426b-917c-8da8883de7f4"
@@ -147,15 +148,18 @@ def _heating(project: GpaProject, room: str, name: str, n: int) -> None:
 
 
 def _create_rooms(project: GpaProject) -> tuple[GpaProject, dict[str, str]]:
-    """Create Erdgeschoss + its rooms; return the re-opened project and the new room ids."""
-    floor_id = add_room(
-        project, parent_id=STANDORTBESTIMMUNG, name="Erdgeschoss", icon_id="137", subtype="Floor"
-    )
-    project = GpaProject(project.to_bytes())
+    """Create Küche/Flur/Grünes Zimmer under the existing Obergeschoss floor.
+
+    All rooms live under one floor ("Obergeschoss") per the user's request (2026-12-06):
+    no separate "Erdgeschoss" floor, Küche/Flur/Grünes Zimmer are filed next to Wohnzimmer,
+    Schlafzimmer, Badezimmer, Arbeitszimmer and Balkon, which already exist there.
+    """
     rooms = {
-        "Küche": add_room(project, parent_id=floor_id, name="Küche", icon_id="22"),
-        "Flur": add_room(project, parent_id=floor_id, name="Flur", icon_id="25"),
-        "Grünes Zimmer": add_room(project, parent_id=floor_id, name="Grünes Zimmer", icon_id="24"),
+        "Küche": add_room(project, parent_id=OBERGESCHOSS, name="Küche", icon_id="22"),
+        "Flur": add_room(project, parent_id=OBERGESCHOSS, name="Flur", icon_id="25"),
+        "Grünes Zimmer": add_room(
+            project, parent_id=OBERGESCHOSS, name="Grünes Zimmer", icon_id="24"
+        ),
     }
     return GpaProject(project.to_bytes()), rooms
 
