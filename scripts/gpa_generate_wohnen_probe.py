@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pygira.gpa.generate import SlotBinding, add_function
 from pygira.gpa.reader import GpaProject
-from pygira.gpa.templates import BLIND_WITH_POS, HEATING_COOLING_SWITCHABLE, SWITCH
+from pygira.gpa.templates import BLIND_WITH_POS, DIMMER, HEATING_COOLING_SWITCHABLE, SWITCH
 
 FIRMWARE_DIR = Path(__file__).resolve().parent.parent / "firmware"
 BASE_FILE = FIRMWARE_DIR / "W16 Oben (06.12.2026 1635) (06.12.2026 1645) - ohne Passwörter.gpa"
@@ -38,8 +38,6 @@ def main() -> None:
 
     switches = [
         ("Wohnen Licht Raumschaltung", ga(1, 0, 10), TRADE_LICHT),
-        ("Wohnen Esstisch", ga(1, 1, 0), TRADE_LICHT),
-        ("Wohnen Lichterkette", ga(1, 1, 1), TRADE_LICHT),
         ("Wohnen Steckdose", ga(1, 1, 2), TRADE_SCHALTEN),
     ]
     for name, address, trade_id in switches:
@@ -50,6 +48,28 @@ def main() -> None:
             bindings=[SlotBinding("OnOff", address, "1.001 DPT_Switch")],
             room_id=ROOM_WOHNZIMMER,
             trade_id=trade_id,
+        )
+
+    # Esstisch and Lichterkette have an unused dim GA each (1/2/0, 1/2/1), so they get the
+    # Dimmer channel instead of a plain Switch (per the project's rule: offer dimming where
+    # the GA exists, confirmed against a real GPA 6.1.2 'Dimmer' channelview, 2026-12-06 -
+    # slots OnOff/Switch, Shift/Percentage (dim step), Brightness/Percent (absolute value)).
+    dimmers = [
+        ("Wohnen Esstisch", ga(1, 1, 0), ga(1, 2, 0), ga(1, 3, 0)),
+        ("Wohnen Lichterkette", ga(1, 1, 1), ga(1, 2, 1), ga(1, 3, 1)),
+    ]
+    for name, onoff, shift, brightness in dimmers:
+        add_function(
+            project,
+            DIMMER,
+            name=name,
+            bindings=[
+                SlotBinding("OnOff", onoff, "1.001 DPT_Switch"),
+                SlotBinding("Shift", shift, "3.007 DPT_Control_Dimming", write_only=True),
+                SlotBinding("Brightness", brightness, "5.001 DPT_Scaling"),
+            ],
+            room_id=ROOM_WOHNZIMMER,
+            trade_id=TRADE_LICHT,
         )
 
     # "Movement" (Antriebsbewegung - Status) is left unbound: the xknx project only has

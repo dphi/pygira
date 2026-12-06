@@ -230,6 +230,18 @@ HEATING_COOLING_SWITCHABLE = ChannelTemplate(
     ),
 )
 
+DIMMER = ChannelTemplate(
+    channel_type_urn="de.gira.schema.channels.KNX.Dimmer",
+    function_urn="de.gira.schema.functions.KNX.Light",
+    full_name="Dimmer",
+    icon_id="1",
+    slots=(
+        SlotSpec(name="OnOff", datapoint_type_urn="de.gira.schema.datapoints.Switch"),
+        SlotSpec(name="Shift", datapoint_type_urn="de.gira.schema.datapoints.Percentage"),
+        SlotSpec(name="Brightness", datapoint_type_urn="de.gira.schema.datapoints.Percent"),
+    ),
+)
+
 TEMPERATURE = ChannelTemplate(
     channel_type_urn="de.gira.schema.channels.Temperature",
     function_urn="de.gira.schema.functions.Temperature",
@@ -241,11 +253,13 @@ TEMPERATURE = ChannelTemplate(
 )
 
 TEMPLATES = {
-    t.channel_type_urn: t for t in (SWITCH, BLIND_WITH_POS, HEATING_COOLING_SWITCHABLE, TEMPERATURE)
+    t.channel_type_urn: t
+    for t in (SWITCH, BLIND_WITH_POS, HEATING_COOLING_SWITCHABLE, TEMPERATURE, DIMMER)
 }
 
 __all__ = [
     "BLIND_WITH_POS",
+    "DIMMER",
     "HEATING_COOLING_SWITCHABLE",
     "SWITCH",
     "TEMPERATURE",
