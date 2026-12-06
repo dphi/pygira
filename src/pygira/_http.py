@@ -181,11 +181,14 @@ class Client:
         self,
         path: str,
         *,
+        params: dict[str, object] | None = None,
         json: dict[str, object] | None = None,
         content: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> Response:
-        return self._request("POST", path, json=json, content=content, headers=headers)
+        return self._request(
+            "POST", path, params=params, json=json, content=content, headers=headers
+        )
 
     def put(
         self,
