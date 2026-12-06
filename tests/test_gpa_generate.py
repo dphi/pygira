@@ -102,7 +102,7 @@ def test_knx_datapoint_has_value_type_urn() -> None:
     (dp,) = q.knx_datapoints()
     kdp_entity = next(e for e in q.entities.values() if e.kind == "knxdatapoints" and e.id == dp.id)
     assert kdp_entity.get("ValueTypeUrn") == "de.gira.schema.valuetypes.Binary"
-    assert kdp_entity.get("ValueSubtypeUrn") == "de.gira.schema.subtypes.Switch"
+    assert kdp_entity.get("ValueSubTypeUrn") == "de.gira.schema.subtypes.Switch"
 
 
 def test_each_function_gets_its_own_function_timer_channel() -> None:
@@ -379,3 +379,38 @@ def test_slot_binding_uses_separate_status_ga_for_reading() -> None:
     assert kdp.get("WriteGroupAddress") == "2048"
     assert kdp.get("ReadGroupAddress") == "2304"
     assert kdp.get("PermitReadFromBus") == "true"
+
+
+def test_knx_datapoint_sets_default_value_init_for_read_from_bus() -> None:
+    """GPA's 'Initialwert' radio (Kein / Vom KNX Bus lesen / ...) is driven by
+    DefaultValueInit, not PermitReadFromBus alone - confirmed by exporting a project where
+    the user set 'Vom KNX Bus lesen' by hand on 'Grünes Zimmer Deckenlicht Brightness' in
+    the GPA UI: the export's GPA change log read 'History key:ChangeLogDefaultValueInit...
+    Parameters:"Grünes Zimmer Deckenlicht Brightness,Vom KNX Bus lesen"', and the resulting
+    KnxDataPoint had DefaultValueInit='readonstart' (every other, unchanged datapoint in
+    the same file had 'none') (2026-12-06)."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        BLIND_WITH_POS,
+        name="Testjalousie",
+        bindings=[
+            SlotBinding("Up-Down", 2048, "1.008 DPT_UpDown"),
+            SlotBinding("Step-Up-Down", 2049, "1.007 DPT_Step", write_only=True),
+        ],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    up_down = next(
+        e
+        for e in q.entities.values()
+        if e.kind == "knxdatapoints" and e.name == "Testjalousie Up-Down"
+    )
+    step = next(
+        e
+        for e in q.entities.values()
+        if e.kind == "knxdatapoints" and e.name == "Testjalousie Step-Up-Down"
+    )
+    assert up_down.get("DefaultValueInit") == "readonstart"
+    assert step.get("DefaultValueInit") == "none"

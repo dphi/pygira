@@ -393,7 +393,11 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
                     "Enabled": "true",
                     "Visible": "true",
                     "ValueTypeUrn": value_type_urn,
-                    "ValueSubtypeUrn": value_subtype_urn,
+                    # GPA's own exports use this exact casing (capital T in "SubType") --
+                    # a lowercase "ValueSubtypeUrn" round-trips silently (check_project does
+                    # not flag it) but GPA's own field name differs, confirmed by reading a
+                    # real export, 2026-12-06.
+                    "ValueSubTypeUrn": value_subtype_urn,
                     "DataPointTypeUrn": slot.datapoint_type_urn,
                     "ReadOperation": "false" if binding.write_only else "true",
                     "WriteOperation": "true",
@@ -407,12 +411,15 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
                     "DataTypeKnx": dpt_code,
                     "DataTypeKnxString": dpt_string,
                     "SaveValue": "false",
-                    # GPA's "Initialwert: Vom KNX Bus lesen" maps to this flag. Set it for
-                    # every slot that actually has a status/read GA, not for a write-only
-                    # command slot such as Step-Up-Down -- there is nothing to read back on
-                    # those. Requires the matching KNX com-object's own "Read" flag set in
-                    # the xknx project, or the X1 requests a value nothing answers
-                    # (2026-12-06, user request: "für alles wo es einen Status gibt").
+                    # GPA's "Initialwert" radio group (Kein / Vom KNX Bus lesen /
+                    # Vorgabewert / Wert beibehalten) is actually driven by
+                    # DefaultValueInit, NOT by PermitReadFromBus alone -- confirmed by
+                    # exporting a project where the user set "Vom KNX Bus lesen" by hand in
+                    # the GPA UI and reading the result: DefaultValueInit="readonstart"
+                    # there, "none" on every datapoint left at "Kein" (2026-12-06).
+                    # PermitReadFromBus must still also be "true" (GPA writes both together
+                    # in that export), so both are set from the same condition.
+                    "DefaultValueInit": "none" if binding.write_only else "readonstart",
                     "PermitReadFromBus": "false" if binding.write_only else "true",
                 },
             ),
