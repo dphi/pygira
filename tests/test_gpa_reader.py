@@ -95,7 +95,10 @@ def _build() -> bytes:
             "Licht",
             "<conf:TypeUrn>DPST-1-1</conf:TypeUrn><conf:GAValue>2585</conf:GAValue>",
         ),
-        f"{P}/typedelements/$room1.xml": _xml("TypedElement", "room1", "Wohnzimmer"),
+        f"{P}/typedelements/$loc1.xml": _xml("TypedElement", "loc1", "Standortbestimmung"),
+        f"{P}/typedelements/$loc1/typedelements/$room1.xml": _xml(
+            "TypedElement", "room1", "Wohnzimmer"
+        ),
         f"{P}/typedelements/$trade1.xml": _xml("TypedElement", "trade1", "Licht"),
         f"{PAGE}.xml": _xml(
             "Logicpage",

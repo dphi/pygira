@@ -4,7 +4,7 @@ from __future__ import annotations
 from lxml import etree
 
 from pygira.gpa import GpaProject, check_project
-from pygira.gpa.generate import SlotBinding, add_function, remove_function
+from pygira.gpa.generate import SlotBinding, add_function, add_room, remove_function
 from pygira.gpa.templates import BLIND_WITH_POS, SWITCH
 from tests.test_gpa_reader import _build
 
@@ -248,3 +248,29 @@ def test_removed_function_timer_channel_is_free_again() -> None:
         room_id="room1",
         trade_id="trade1",
     )
+
+
+def test_add_room_nests_under_parent_by_path() -> None:
+    """GPA's building tree nests purely by ZIP path (Standortbestimmung -> Obergeschoss ->
+    Wohnzimmer in a real project, confirmed 2026-12-06); add_room must file the new room
+    under its parent's own typedelements folder with no association."""
+    p = GpaProject(_build())
+    new_room_id = add_room(p, parent_id="loc1", name="Küche")
+    q = GpaProject(p.to_bytes())
+    room = q.by_id(new_room_id)
+    assert room is not None
+    assert room.name == "Küche"
+    assert room.path.startswith(
+        "projects/$11111111-1111-1111-1111-111111111111/typedelements/$loc1/typedelements/$"
+    )
+    # a function can now be filed under the new room right away
+    cv_id = add_function(
+        q,
+        SWITCH,
+        name="Küche Deckenlicht",
+        bindings=[SlotBinding("OnOff", 4104, "1.001 DPT_Switch")],
+        room_id=new_room_id,
+        trade_id="trade1",
+    )
+    r = GpaProject(q.to_bytes())
+    assert len(r.assocs_of(cv_id, "l2cv")) == 1

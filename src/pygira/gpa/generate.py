@@ -405,6 +405,55 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
     return cv_id
 
 
+def add_room(
+    project: GpaProject, *, parent_id: str, name: str, icon_id: str = "24", subtype: str = "Room"
+) -> str:
+    """Add a room (or floor) ``TypedElement`` under ``parent_id``.
+
+    GPA's building tree nests purely by ZIP path: a room is just a ``TypedElement`` filed
+    under its parent's own ``typedelements`` folder, no association needed (confirmed by
+    reading a real project's ``Standortbestimmung`` -> ``Obergeschoss`` -> ``Wohnzimmer``
+    chain, 2026-12-06). ``subtype="Floor"`` builds a floor (e.g. "Erdgeschoss") instead of a
+    room; a floor's own parent is normally the project's ``Standortbestimmung`` root.
+
+    ``icon_id`` only changes which symbol GPA shows; any later GPA project-integrity check
+    for rooms/floors has not been seen to care about icon value, unlike a function's.
+
+    Like every lookup in this module, ``parent_id`` must already be visible through
+    ``project.by_id`` -- a room just added via ``set_member`` is only in the pending write
+    buffer, not yet in ``project.entities``. To nest a new room under another new room (e.g.
+    a floor you just created), re-open the project (``GpaProject(project.to_bytes())``)
+    between the two calls, same as for ``add_function``'s ``room_id``/``trade_id``.
+    """
+    parent = project.by_id(parent_id)
+    if parent is None:
+        msg = f"parent typedelement {parent_id} not found"
+        raise ValueError(msg)
+    room_id = _new_id()
+    room_path = f"{parent.path.removesuffix('.xml')}/typedelements/${room_id}"
+    project.set_member(
+        f"{room_path}.xml",
+        _entity_xml(
+            "TypedElement",
+            room_id,
+            name,
+            {
+                "LogicalName": f"{subtype}-{room_id[:8]}",
+                "Type": "Location",
+                "Subtype": subtype,
+                "UiType": subtype,
+                "SmartIndex": "1",
+                "Tilesize": "0",
+                "IconId": icon_id,
+                "CommentVisible": "false",
+                "ShowHierarchical": "false",
+            },
+            empty=("Description", "Comment", "ParameterSets"),
+        ),
+    )
+    return room_id
+
+
 def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: C901 - one
     # pass over a small, fixed set of related entity kinds; splitting would scatter it.
     """Remove a function and everything that only exists to support it.
@@ -458,4 +507,4 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
     project.remove_member(cv.path)
 
 
-__all__ = ["SlotBinding", "add_function", "remove_function"]
+__all__ = ["SlotBinding", "add_function", "add_room", "remove_function"]
