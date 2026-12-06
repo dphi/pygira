@@ -274,3 +274,51 @@ def test_add_room_nests_under_parent_by_path() -> None:
     )
     r = GpaProject(q.to_bytes())
     assert len(r.assocs_of(cv_id, "l2cv")) == 1
+
+
+def test_add_function_enables_its_function_timer_channel() -> None:
+    """Every FunctionTimer in the pool starts Enabled='false' (confirmed: all 625 in the
+    real base project); GPA's ProjectIntegrityService flags + auto-repairs a channelview
+    whose owned timer is still disabled ('had too many associated ChannelviewModels...
+    solved automatically (Channel enabled)' in a real GPA 6.1.2 log, 2026-12-06). add_function
+    must set it itself rather than relying on that repair pass."""
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (timer_assoc,) = q.assocs_of(cv_id, "cv2ftc")
+    (timer_end,) = [e for e in timer_assoc.ends if e.category == "channel"]
+    timer = q.by_id(timer_end.id)
+    assert timer is not None
+    assert timer.get("Enabled") == "true"
+
+
+def test_remove_function_disables_its_freed_function_timer_channel() -> None:
+    """remove_function must set the freed FunctionTimer's Enabled back to 'false' so the
+    pool stays consistent with add_function's own fix - otherwise a removed function would
+    leave an enabled-but-unowned timer channel behind."""
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (timer_assoc,) = q.assocs_of(cv_id, "cv2ftc")
+    (timer_end,) = [e for e in timer_assoc.ends if e.category == "channel"]
+    timer_id = timer_end.id
+
+    remove_function(q, cv_id)
+    r = GpaProject(q.to_bytes())
+    timer = r.by_id(timer_id)
+    assert timer is not None
+    assert timer.get("Enabled") == "false"

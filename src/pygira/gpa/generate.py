@@ -289,6 +289,12 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
             (timer_channel.path.removesuffix(".xml"), "channel", timer_channel.id),
         ),
     )
+    # Every FunctionTimer in the pool starts Enabled="false" (confirmed: all 625 in the base
+    # project); ProjectIntegrityService expects Enabled="true" on exactly the one a
+    # channelview owns via cv2ftc, and flags + auto-repairs it otherwise ("had too many
+    # associated ChannelviewModels... solved automatically (Channel enabled)" in a real GPA
+    # 6.1.2 log, 2026-12-06) -- so set it ourselves rather than relying on GPA's repair pass.
+    project.set_field(timer_channel.path, "Enabled", "true")
     room = project.by_id(room_id)
     if room is None:
         msg = f"room typedelement {room_id} not found"
@@ -454,8 +460,8 @@ def add_room(
     return room_id
 
 
-def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: C901 - one
-    # pass over a small, fixed set of related entity kinds; splitting would scatter it.
+def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: C901, PLR0912
+    # one pass over a small, fixed set of related entity kinds; splitting would scatter it.
     """Remove a function and everything that only exists to support it.
 
     Removes the ``ChannelView`` itself, its ``DataPointView`` children, every
@@ -491,10 +497,24 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
             kdp_ids.add(ends["knxdatapoint"])
             project.remove_member(assoc.path)
 
+    timer_channel_ids: set[str] = set()
     for assoc in list(project.assocs):
         ends = {end.id for end in assoc.ends}
         if channelview_id in ends:
+            if assoc.type == "cv2ftc":
+                end_map = {end.category: end.id for end in assoc.ends}
+                if "channel" in end_map:
+                    timer_channel_ids.add(end_map["channel"])
             project.remove_member(assoc.path)
+
+    # add_function enables the FunctionTimer it binds (Enabled="true"); set it back to
+    # "false" to match the pool's default, now that no channelview owns it (mirrors the
+    # add side's fix for the real GPA 6.1.2 "had too many associated ChannelviewModels"
+    # project-integrity error, 2026-12-06).
+    for timer_id in timer_channel_ids:
+        timer = project.by_id(timer_id)
+        if timer is not None:
+            project.set_field(timer.path, "Enabled", "false")
 
     for dpv_id in dpv_ids:
         dpv = project.by_id(dpv_id)

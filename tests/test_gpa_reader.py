@@ -81,13 +81,15 @@ def _build() -> bytes:
             "Channel",
             "ft1",
             "Function-Timer-1",
-            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>",
+            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>"
+            "<conf:Enabled>false</conf:Enabled>",
         ),
         f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/devices/$d1/subdevices/$s1/channels/$ft2.xml": _xml(
             "Channel",
             "ft2",
             "Function-Timer-2",
-            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>",
+            "<conf:ChannelTypeUrn>de.gira.schema.channels.FunctionTimer</conf:ChannelTypeUrn>"
+            "<conf:Enabled>false</conf:Enabled>",
         ),
         f"{P}/projectparts/$55555555-5555-5555-5555-555555555555/knxgroupaddressinformations/$66666666-6666-6666-6666-666666666666.xml": _xml(
             "KnxGroupAddressInformation",

@@ -1,17 +1,27 @@
-"""Build the 'W16 Oben - Alle Räume.gpa' file: every room except Wohnzimmer.
+"""Build 'W16 Oben - Komplett.gpa': every room (Wohnzimmer + the other 7) in one pass.
 
-Starts from the clean base project and adds the "Erdgeschoss" floor with the rooms Küche, Flur
-and Grünes Zimmer, then the lights, blinds and heating functions of Küche, Schlafzimmer,
+Supersedes the separate gpa_generate_wohnen_probe.py / gpa_generate_all_rooms.py +
+gpa_merge_probe_and_all_rooms.py pipeline. That pipeline generated Wohnzimmer and the other
+rooms as two independent runs, each starting its own scan of the project's fixed
+FunctionTimer pool from the same position - so both runs picked the SAME first N free timer
+channels and set their ``Enabled`` field to conflicting values when merged (confirmed
+2026-12-06: merging raised a byte-for-byte conflict on 10 FunctionTimer channel files, all
+``Enabled=false`` on one side and ``Enabled=true`` on the other). Generating everything
+against one shared ``GpaProject`` object avoids this: each ``add_function`` call sees every
+``cv2ftc`` link the same object already created, so the pool is allocated without collisions.
+
+Adds all 41 functions (lights, blinds, heating) across Wohnzimmer, Küche, Schlafzimmer,
 Badezimmer, Arbeitszimmer, Balkon, Flur and Grünes Zimmer, with KNX bindings taken from the
-xknx-editor project. The Wohnzimmer ("Wohnen") functions are NOT generated here; see
-scripts/gpa_generate_wohnen_probe.py.
+xknx-editor project. Creates a new "Erdgeschoss" floor with Küche, Flur and Grünes Zimmer
+(the only rooms that did not already exist as GPA locations); the other 5 rooms already
+existed in the base project.
 
 Room-creation gotcha: ``GpaProject.by_id`` only sees entities parsed from the ZIP, so a room
 added via ``add_room`` is invisible until the project is re-opened with
 ``GpaProject(project.to_bytes())``. All new floors/rooms are therefore created first (floor,
-re-open, rooms), the project is re-opened once more, and only then are functions added.
+re-open, rooms, re-open), and only then are functions added.
 
-Run: uv run python scripts/gpa_generate_all_rooms.py
+Run: uv run python scripts/gpa_generate_complete.py
 """
 
 from __future__ import annotations
@@ -24,14 +34,16 @@ from pygira.gpa.templates import BLIND_WITH_POS, DIMMER, HEATING_COOLING_SWITCHA
 
 FIRMWARE_DIR = Path(__file__).resolve().parent.parent / "firmware"
 BASE_FILE = FIRMWARE_DIR / "W16 Oben (06.12.2026 1635) (06.12.2026 1645) - ohne Passwörter.gpa"
-OUT_FILE = FIRMWARE_DIR / "W16 Oben - Alle Räume.gpa"
+OUT_FILE = FIRMWARE_DIR / "W16 Oben - Komplett.gpa"
 
 STANDORTBESTIMMUNG = "f11bf1a6-c323-4fa1-b233-47df3f153bee"
+ROOM_WOHNZIMMER = "abd9be1c-61f5-474e-b9ff-e8b465d7d844"
 ROOM_SCHLAFZIMMER = "e85bbf4d-e6a8-477b-a7c2-c67bd75167ac"
 ROOM_BADEZIMMER = "54fcbb67-bc64-426b-917c-8da8883de7f4"
 ROOM_ARBEITSZIMMER = "4d5ad4db-4558-46d0-bb8c-180387f9019c"
 ROOM_BALKON = "fafca7e1-4236-4786-9244-f8d785ada13a"
 TRADE_LICHT = "9ce7efd9-c3fc-439a-9d38-95fbf2db6019"
+TRADE_SCHALTEN = "286d86db-fe80-4227-995c-bdbf2a25271e"
 TRADE_TEMPERATUR = "ae46d900-ced9-4323-9ed7-30739b27b43d"
 TRADE_BESCHATTUNG = "bd668b43-3dba-41c5-b6bb-edbcf35740a1"
 
@@ -49,14 +61,16 @@ def ga(main: int, mid: int, sub: int) -> int:
     return (main << 11) | (mid << 8) | sub
 
 
-def _switch(project: GpaProject, room: str, name: str, address: int) -> None:
+def _switch(
+    project: GpaProject, room: str, name: str, address: int, trade: str = TRADE_LICHT
+) -> None:
     add_function(
         project,
         SWITCH,
         name=name,
         bindings=[SlotBinding("OnOff", address, DPT_SWITCH)],
         room_id=room,
-        trade_id=TRADE_LICHT,
+        trade_id=trade,
     )
 
 
@@ -83,7 +97,9 @@ def _blind(  # noqa: PLR0913, PLR0917
     step: int,
     position: int | None = None,
 ) -> None:
-    # "Movement" and "Slat-Position" stay unbound (no matching real GA, same as Wohnen).
+    # "Movement" and "Slat-Position" stay unbound everywhere: the xknx project only has
+    # "Status oben"/"Status unten" (end-position reached) and "Status Position" (percent),
+    # none of which is a true movement-in-progress flag.
     bindings = [
         SlotBinding("Up-Down", up_down, DPT_UPDOWN),
         SlotBinding("Step-Up-Down", step, DPT_STEP, write_only=True),
@@ -129,46 +145,51 @@ def _create_rooms(project: GpaProject) -> tuple[GpaProject, dict[str, str]]:
     return GpaProject(project.to_bytes()), rooms
 
 
-def main() -> None:
-    """Build and write the all-rooms file."""
-    project, rooms = _create_rooms(GpaProject.open(str(BASE_FILE)))
+def _add_wohnzimmer(project: GpaProject) -> None:
+    w = ROOM_WOHNZIMMER
+    _switch(project, w, "Wohnen Licht Raumschaltung", ga(1, 0, 10))
+    _switch(project, w, "Wohnen Steckdose", ga(1, 1, 2), trade=TRADE_SCHALTEN)
+    # Esstisch/Lichterkette have an unused dim GA each, so they get Dimmer instead of Switch.
+    _dimmer(project, w, "Wohnen Esstisch", ga(1, 1, 0), ga(1, 2, 0), ga(1, 3, 0))
+    _dimmer(project, w, "Wohnen Lichterkette", ga(1, 1, 1), ga(1, 2, 1), ga(1, 3, 1))
+    _blind(project, w, "Wohnen Fenster 1", ga(2, 1, 0), ga(2, 2, 0), ga(2, 5, 0))
+    _blind(project, w, "Wohnen Fenster 2", ga(2, 1, 1), ga(2, 2, 1), ga(2, 5, 1))
+    _blind(project, w, "Wohnen Fenster 3", ga(2, 1, 2), ga(2, 2, 2), ga(2, 5, 2))
+    _blind(project, w, "Wohnen Fenster 4", ga(2, 1, 4), ga(2, 2, 4), ga(2, 5, 4))
+    _blind(project, w, "Wohnen Gesamt Bewegen", ga(2, 0, 10), ga(2, 0, 11))
+    _heating(project, w, "Wohnen Heizung", 0)
 
-    # Küche
+
+def _add_other_rooms(project: GpaProject, rooms: dict[str, str]) -> None:
     k = rooms["Küche"]
     _dimmer(project, k, "Küche Deckenlicht", ga(1, 1, 8), ga(1, 2, 7), ga(1, 3, 7))
     _switch(project, k, "Küche Arbeitslicht", ga(1, 1, 9))
     _switch(project, k, "Küche Essplatz", ga(1, 1, 10))
-    # No Position GA confirmed for the Küche windows: only Up-Down and Step.
     _blind(project, k, "Küche Fenster 1", ga(2, 1, 7), ga(2, 2, 7))
     _blind(project, k, "Küche Fenster 2", ga(2, 1, 8), ga(2, 2, 8))
     _blind(project, k, "Küche gesamt Bewegen", ga(2, 0, 12), ga(2, 0, 13))
     _heating(project, k, "Küche Heizung", 1)
 
-    # Schlafzimmer
     s = ROOM_SCHLAFZIMMER
     _dimmer(project, s, "Schlafzimmer Deckenlicht", ga(1, 1, 16), ga(1, 2, 13), ga(1, 3, 13))
     _blind(project, s, "Schlafzimmer Fenster 1", ga(2, 1, 14), ga(2, 2, 14), ga(4, 0, 14))
     _heating(project, s, "Schlafzimmer Heizung", 2)
 
-    # Badezimmer
     b = ROOM_BADEZIMMER
     _switch(project, b, "Bad/WC Spiegel", ga(1, 1, 25))
     _switch(project, b, "Bad/WC Deckenlicht", ga(1, 1, 26))
     _blind(project, b, "Bad/WC Fenster", ga(2, 1, 16), ga(2, 2, 16), ga(4, 0, 16))
     _heating(project, b, "Bad/WC Heizung", 4)
 
-    # Arbeitszimmer ("Büro" in xknx)
     a = ROOM_ARBEITSZIMMER
     _dimmer(project, a, "Büro Deckenlicht", ga(1, 1, 34), ga(1, 2, 25), ga(1, 3, 25))
     _switch(project, a, "Büro Arbeitslicht", ga(1, 1, 35))
     _blind(project, a, "Büro Fenster", ga(2, 1, 18), ga(2, 2, 18), ga(4, 0, 18))
     _heating(project, a, "Büro Heizung", 6)
 
-    # Balkon: the Markise has no position/status GA.
     _switch(project, ROOM_BALKON, "Balkon Wandleuchte", ga(1, 1, 33))
     _blind(project, ROOM_BALKON, "Balkon Markise", ga(2, 1, 17), ga(2, 2, 17))
 
-    # Flur: two lights, two blinds
     f = rooms["Flur"]
     _switch(project, f, "Flur Eingang Licht", ga(1, 1, 31))
     _switch(project, f, "Flur Deckenlicht", ga(1, 1, 32))
@@ -176,7 +197,6 @@ def main() -> None:
     _blind(project, f, "Flur Jalousie 1.1.31", ga(2, 1, 20), ga(2, 2, 20), ga(4, 0, 20))
     _heating(project, f, "Flur Heizung", 5)
 
-    # Grünes Zimmer
     g = rooms["Grünes Zimmer"]
     _switch(project, g, "Grünes Zimmer Strahler", ga(1, 1, 3))
     _dimmer(project, g, "Grünes Zimmer Deckenlicht", ga(1, 1, 17), ga(1, 2, 14), ga(1, 3, 14))
@@ -185,6 +205,12 @@ def main() -> None:
     _blind(project, g, "Grünes Zimmer Fenster", ga(2, 1, 3), ga(2, 2, 3), ga(4, 0, 3))
     _heating(project, g, "Grünes Zimmer Heizung", 3)
 
+
+def main() -> None:
+    """Build and write the complete file in one pass."""
+    project, rooms = _create_rooms(GpaProject.open(str(BASE_FILE)))
+    _add_wohnzimmer(project)
+    _add_other_rooms(project, rooms)
     OUT_FILE.write_bytes(project.to_bytes())
     print(f"wrote {OUT_FILE} ({OUT_FILE.stat().st_size} bytes)")
 
