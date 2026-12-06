@@ -20,11 +20,20 @@ if TYPE_CHECKING:
 
 @dataclass
 class Session:
-    """One open GPA project plus where it came from, for a later save/upload step."""
+    """One open GPA project plus where it came from, for a later diff/save/upload step.
+
+    ``source_snapshot`` is the exact bytes the project was opened from (a local file's bytes
+    or the X1 export's bytes), kept so an upload preview can diff the edited project against
+    what the target device is actually running right now -- not against a stale earlier
+    export, and not against guesswork. ``source_host`` is set only when the project came
+    from ``gpa_export_from_x1``, and an upload tool should refuse to target a different host
+    unless the caller explicitly overrides that.
+    """
 
     project: GpaProject
     source_path: str | None = None
     source_host: str | None = None
+    source_snapshot: bytes | None = None
     created_functions: list[str] = field(default_factory=list)
     removed_functions: list[str] = field(default_factory=list)
 
@@ -37,12 +46,20 @@ class SessionStore:
         self._sessions: dict[str, Session] = {}
 
     def create(
-        self, project: GpaProject, *, source_path: str | None = None, source_host: str | None = None
+        self,
+        project: GpaProject,
+        *,
+        source_path: str | None = None,
+        source_host: str | None = None,
+        source_snapshot: bytes | None = None,
     ) -> str:
         """Store a newly-opened project and return its session id."""
         session_id = str(uuid.uuid4())
         self._sessions[session_id] = Session(
-            project=project, source_path=source_path, source_host=source_host
+            project=project,
+            source_path=source_path,
+            source_host=source_host,
+            source_snapshot=source_snapshot,
         )
         return session_id
 
