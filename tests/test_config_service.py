@@ -1,6 +1,6 @@
 """
 Tests for config_service.py — configurationservice REST client.
-API: HTTPS port 4433, auth: "basic <b64>", XML namespace http://service.schema.gira.de/configuration
+API: HTTPS port 4433, auth: "Basic <b64>", XML namespace http://service.schema.gira.de/configuration
 """
 
 import base64
@@ -25,7 +25,7 @@ HOST = "192.168.1.100"
 USER = "admin"
 PASS = "secret"
 
-EXPECTED_AUTH = "basic " + base64.b64encode(b"admin:secret").decode()
+EXPECTED_AUTH = "Basic " + base64.b64encode(b"admin:secret").decode()
 TKS_STATE_POLL_COUNT = 2
 EXPECTED_FREE_MEMORY_KIB = 24048
 EXPECTED_RUNNABLE_TASKS = 5
@@ -46,9 +46,9 @@ def _xml_text(root: etree._Element, tag: str) -> str:
 
 
 def test_auth_header_format() -> None:
-    """Auth header must be lowercase 'basic', not 'Basic' (per firmware source)."""
+    """Auth header must be capital 'Basic' (RFC 7617); a real X1 rejects lowercase 'basic'."""
     header = cs._auth_header(USER, PASS)
-    assert header.startswith("basic ")
+    assert header.startswith("Basic ")
     decoded = base64.b64decode(header[6:]).decode()
     assert decoded == f"{USER}:{PASS}"
 

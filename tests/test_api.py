@@ -56,9 +56,9 @@ def test_api_auth_header_is_capital_basic() -> None:
     assert client._headers["Authorization"].startswith("Basic ")
 
 
-def test_api_auth_differs_from_configservice() -> None:
-    """config_service.py uses lowercase 'basic'; api.py uses capital 'Basic'."""
-    assert cs_auth(USER, PASS).startswith("basic ")
+def test_api_auth_matches_configservice() -> None:
+    """config_service.py and api.py both use capital 'Basic' (RFC 7617)."""
+    assert cs_auth(USER, PASS).startswith("Basic ")
     assert api_auth(USER, PASS).startswith("Basic ")
 
 

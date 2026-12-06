@@ -1,6 +1,8 @@
 """configurationservice client — HTTPS port 4433, used for IP config and device info.
 
-Auth: Authorization: basic <base64(user:password)>  (lowercase "basic")
+Auth: Authorization: Basic <base64(user:password)>. A real X1 (firmware 4.2.354) rejects a
+lowercase "basic" scheme with HTTP 401, confirmed against a live device on 2026-12-06; use the
+standard RFC 7617 capitalization "Basic".
 """
 
 import base64
@@ -50,7 +52,7 @@ class TlsConfig:
 
 def _auth_header(username: str, password: str) -> str:
     token = base64.b64encode(f"{username}:{password}".encode()).decode()
-    return f"basic {token}"
+    return f"Basic {token}"
 
 
 def _make_client(
