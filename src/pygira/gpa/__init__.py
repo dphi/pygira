@@ -14,6 +14,7 @@ from pygira.gpa.reader import (
     LogicPage,
     LogicPort,
     format_group_address,
+    parse_group_address,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "LogicPage",
     "LogicPort",
     "format_group_address",
+    "parse_group_address",
 ]

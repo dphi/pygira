@@ -39,6 +39,41 @@ def format_group_address(value: int) -> str:
     return f"{value >> 11}/{(value >> 8) & 7}/{value & 0xFF}"
 
 
+_GA_MAIN_MAX = 31
+_GA_MIDDLE_MAX = 7
+_GA_SUB_MAX = 255
+
+
+def parse_group_address(value: str) -> int:
+    """Parse ``"main/middle/sub"`` (the format every KNX tool shows a human) to the 16-bit int.
+
+    Inverse of ``format_group_address``. Exists because every integer GA this module's own
+    API has ever taken is easy to get wrong by hand: ``(1 << 11) | (4 << 8) | 0`` is 1/4/0, not
+    the 2560 a plausible-looking but incorrect calculation can produce (confirmed as a real
+    mistake made while writing this project's own usage docs, 2026-12-06) -- so any caller,
+    human or AI, should write and read the 3-part string form, never compute the bit-packed
+    integer by hand.
+    """
+    parts = value.split("/")
+    if len(parts) != 3:  # noqa: PLR2004 - KNX's own 3-level group address format
+        msg = f"group address must be 'main/middle/sub', got {value!r}"
+        raise ValueError(msg)
+    try:
+        main, middle, sub = (int(p) for p in parts)
+    except ValueError as exc:
+        msg = f"group address must be 'main/middle/sub' of integers, got {value!r}"
+        raise ValueError(msg) from exc
+    if not (
+        0 <= main <= _GA_MAIN_MAX and 0 <= middle <= _GA_MIDDLE_MAX and 0 <= sub <= _GA_SUB_MAX
+    ):
+        msg = (
+            f"group address {value!r} out of range: main 0-{_GA_MAIN_MAX}, "
+            f"middle 0-{_GA_MIDDLE_MAX}, sub 0-{_GA_SUB_MAX}"
+        )
+        raise ValueError(msg)
+    return (main << 11) | (middle << 8) | sub
+
+
 def _int(value: str | None) -> int | None:
     try:
         return int(value) if value not in (None, "") else None

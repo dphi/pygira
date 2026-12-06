@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pygira.gpa import GpaError, GpaProject, format_group_address
+from pygira.gpa import GpaError, GpaProject, format_group_address, parse_group_address
 
 P = "projects/$11111111-1111-1111-1111-111111111111"
 LOGIC = f"{P}/applications/$22222222-2222-2222-2222-222222222222/logic/$33333333-3333-3333-3333-333333333333"
@@ -130,6 +130,24 @@ def _build() -> bytes:
 def test_group_address_format() -> None:
     assert format_group_address(2585) == "1/2/25"
     assert format_group_address(0) == "0/0/0"
+
+
+def test_parse_group_address_round_trips_with_format() -> None:
+    for value in (0, 2585, 3072, 4352, 4608, 65535):
+        assert parse_group_address(format_group_address(value)) == value
+
+
+def test_parse_group_address_matches_known_values() -> None:
+    # Confirmed by hand: a wrong bit-shift calculation got these exact values wrong while
+    # writing this project's own docs (2026-12-06) -- 1/4/0 is not 2560, 2/1/0 is not 4096.
+    for text in ("1/4/0", "2/1/0", "2/2/0", "1/1/1"):
+        assert format_group_address(parse_group_address(text)) == text
+
+
+def test_parse_group_address_rejects_bad_format() -> None:
+    for bad in ("1/1", "1/1/1/1", "a/b/c", "1/1/999"):
+        with pytest.raises(ValueError, match="group address"):
+            parse_group_address(bad)
 
 
 def test_reads_entities_and_group_addresses() -> None:
