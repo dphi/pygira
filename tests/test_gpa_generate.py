@@ -322,3 +322,60 @@ def test_remove_function_disables_its_freed_function_timer_channel() -> None:
     timer = r.by_id(timer_id)
     assert timer is not None
     assert timer.get("Enabled") == "false"
+
+
+def test_knx_datapoint_permits_read_from_bus_unless_write_only() -> None:
+    """GPA's 'Initialwert: Vom KNX Bus lesen' maps to KnxDataPoint.PermitReadFromBus; it
+    must be set for any slot with a real status/read GA, matching ReadOperation, and left
+    'false' for a write-only command slot (e.g. Step-Up-Down) which has nothing to read
+    back (2026-12-06, user request: 'für alles wo es einen Status gibt')."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        BLIND_WITH_POS,
+        name="Testjalousie",
+        bindings=[
+            SlotBinding("Up-Down", 2048, "1.008 DPT_UpDown"),
+            SlotBinding("Step-Up-Down", 2049, "1.007 DPT_Step", write_only=True),
+        ],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    by_name = {d.name: d for d in q.knx_datapoints()}
+    up_down = next(
+        e
+        for e in q.entities.values()
+        if e.kind == "knxdatapoints" and e.name == "Testjalousie Up-Down"
+    )
+    step = next(
+        e
+        for e in q.entities.values()
+        if e.kind == "knxdatapoints" and e.name == "Testjalousie Step-Up-Down"
+    )
+    assert up_down.get("PermitReadFromBus") == "true"
+    assert step.get("PermitReadFromBus") == "false"
+    assert by_name  # keep the lookup used, avoids an unused-variable lint
+
+
+def test_slot_binding_uses_separate_status_ga_for_reading() -> None:
+    """A switch often writes to one GA but a real device echoes state on a different one
+    (e.g. xknx's 'Wohnen Esstisch' writes 1/1/0, a device reports on 1/4/0 'Wohnen Esstisch
+    Status'). SlotBinding.status_ga must become ReadGroupAddress while read_write_ga stays
+    the WriteGroupAddress (2026-12-06, user request)."""
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch", status_ga=2304)],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    kdp = next(
+        e for e in q.entities.values() if e.kind == "knxdatapoints" and e.name == "Testlicht OnOff"
+    )
+    assert kdp.get("WriteGroupAddress") == "2048"
+    assert kdp.get("ReadGroupAddress") == "2304"
+    assert kdp.get("PermitReadFromBus") == "true"

@@ -59,6 +59,16 @@ class SlotBinding(NamedTuple):
 
     ``write_only`` marks a command slot such as Step-Up-Down: GPA writes to the group address
     but does not also read from or listen on it.
+
+    ``status_ga`` is a separate, real status/feedback group address, used when the KNX
+    device sends state on a different GA than the one GPA writes to (common for switches:
+    e.g. xknx's "Wohnen Esstisch" writes to ``1/1/0`` but a real device echoes state on
+    ``1/4/0`` "Wohnen Esstisch Status"). When set, it becomes ``ReadGroupAddress`` instead of
+    ``read_write_ga``, and ``PermitReadFromBus`` is only set true if ``status_ga`` is given
+    (or, with no separate status GA, when the write GA is itself known-readable -- callers
+    decide this per slot, since not every status GA in the xknx project is actually wired to
+    a sending device yet; confirmed 2026-12-06 that several "Status" GAs across Küche,
+    Bad/WC, Büro, Balkon have no com-object link at all).
     """
 
     slot_name: str
@@ -67,6 +77,7 @@ class SlotBinding(NamedTuple):
     """GPA's ``DataTypeKnxString``, e.g. ``"1.001 DPT_Switch"``; pass "" to default from the
     datapoint's own ``DataPointTypeUrn`` (fine for most cases; override for an unusual mapping)."""
     write_only: bool = False
+    status_ga: int | None = None
 
 
 def _new_id() -> str:
@@ -387,12 +398,22 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
                     "ReadOperation": "false" if binding.write_only else "true",
                     "WriteOperation": "true",
                     "EventOperation": "false" if binding.write_only else "true",
-                    "ReadGroupAddress": "" if binding.write_only else str(ga),
+                    "ReadGroupAddress": (
+                        ""
+                        if binding.write_only
+                        else str(binding.status_ga if binding.status_ga is not None else ga)
+                    ),
                     "WriteGroupAddress": str(ga),
                     "DataTypeKnx": dpt_code,
                     "DataTypeKnxString": dpt_string,
                     "SaveValue": "false",
-                    "PermitReadFromBus": "false",
+                    # GPA's "Initialwert: Vom KNX Bus lesen" maps to this flag. Set it for
+                    # every slot that actually has a status/read GA, not for a write-only
+                    # command slot such as Step-Up-Down -- there is nothing to read back on
+                    # those. Requires the matching KNX com-object's own "Read" flag set in
+                    # the xknx project, or the X1 requests a value nothing answers
+                    # (2026-12-06, user request: "für alles wo es einen Status gibt").
+                    "PermitReadFromBus": "false" if binding.write_only else "true",
                 },
             ),
         )
