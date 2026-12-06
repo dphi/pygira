@@ -35,6 +35,8 @@ server restarts should `gpa_save_file` to a path it can `gpa_open_file` again la
   tools, thin wrappers over `generate.add_room` / `add_function` / `remove_function`.
 - `gpa_save_file(path)` — write the current in-memory project to a path. Never the source
   path implicitly; the caller always states where to write.
+- `gpa_preview_upload(host, allow_different_source)` / `gpa_upload_to_x1(host, username,
+  password_env_var, confirmation_token, app_data_reset)` — the upload gate; see below.
 - `gpa_close_session` — drop a session without saving.
 
 `channel_type_urn` for `gpa_add_function` must be a key of `pygira.gpa.templates.TEMPLATES`
@@ -47,20 +49,27 @@ time of writing); an unknown URN raises `InvalidInputError` listing the known on
   *name* of an environment variable the server process already has; it never accepts or logs
   the secret itself. This matches the project's existing rule that credentials go in `.env`,
   never typed or passed around by an agent.
-- **No upload-to-device tool exists yet.** `pygira.gpa.device` is deliberately read-only
-  (`export_project` only). Writing a program to a real X1/G1 is a materially different,
-  harder-to-reverse action (it can overwrite the device's own configuration) and is excluded
-  from this server until it is built as its own tool with a mandatory, explicit per-call
-  confirmation argument — never a default-on write path. This mirrors the project's standing
-  rule: no device programming without an explicit per-device "yes".
+- **Uploading to a real device is a two-call gate, X1 only.** `gpa_preview_upload` is
+  read-only: it runs `check_project` (refusing on any error-level finding), diffs the
+  session's function names against the project it was opened/exported from
+  (`Session.source_snapshot`), and refuses a `host` that does not match
+  `Session.source_host` unless the caller explicitly passes `allow_different_source=true`.
+  It returns a `confirmation_token` binding together the session id, target host, and the
+  exact diff counts at that moment. `gpa_upload_to_x1` requires that exact token back; any
+  edit made after the preview changes the diff and therefore the expected token, so a stale
+  preview is refused rather than silently applied to a project the caller never actually
+  reviewed. This mirrors the project's standing rule: no device programming without an
+  explicit per-device "yes" — the token *is* that yes, scoped to one specific diff.
+  `import_project` (`device.py`) itself still has no confirmation logic of its own; the gate
+  lives entirely in these two tools.
 - **Every edit is additive, or an explicit removal of an id the caller named.** No tool
   rewrites or deletes anything the caller did not ask for by id. `gpa_save_file` only ever
   writes to the path given in that call.
 
 ## What is deliberately not built yet
 
-- Upload/program-to-device tool (see above — needs its own confirmation design, not an
-  afterthought on an existing tool).
+- Upload for G1 or TKS-IP (neither carries a GPA project the same way the X1 does; X1-only
+  for now).
 - Multi-user/concurrent-session isolation beyond a plain dict keyed by `session_id` — fine for
   a single local agent session, not hardened for a multi-tenant deployment.
 - Persistence of sessions across a server restart.

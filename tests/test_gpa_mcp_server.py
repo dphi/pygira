@@ -8,7 +8,11 @@ import pytest
 
 from pygira.exceptions import InvalidInputError
 from pygira.gpa_mcp import server
+from tests import _httpmock as respx
+from tests._httpmock import Response
 from tests.test_gpa_reader import _build
+
+HOST = "192.168.1.100"
 
 
 @pytest.fixture
@@ -80,3 +84,109 @@ def test_close_session_then_unknown(gpa_path: str) -> None:
     assert server.gpa_close_session(session_id)["closed"] is True
     with pytest.raises(InvalidInputError):
         server.gpa_summary(session_id)
+
+
+def test_preview_upload_without_source_host_allows_any_host(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    preview = server.gpa_preview_upload(session_id, host=HOST)
+    assert preview["host"] == HOST
+    assert preview["check_findings"] == []
+    assert preview["diff"] == {"added": [], "removed": []}
+    assert preview["confirmation_token"]
+
+
+def test_preview_upload_reflects_added_function_in_diff(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Testlicht",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": 2048, "dpt_knx": "1.001 DPT_Switch"}],
+    )
+    preview = server.gpa_preview_upload(session_id, host=HOST)
+    assert preview["diff"] == {"added": ["Testlicht"], "removed": []}
+
+
+def test_upload_requires_a_matching_preview_first(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    with pytest.raises(InvalidInputError):
+        server.gpa_upload_to_x1(
+            session_id,
+            host=HOST,
+            username="device",
+            password_env_var="PYGIRA_TEST_PASSWORD",
+            confirmation_token="not-a-real-token",
+        )
+
+
+def test_upload_rejects_a_stale_token_after_further_edits(
+    gpa_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYGIRA_TEST_PASSWORD", "secret")
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    preview = server.gpa_preview_upload(session_id, host=HOST)
+    server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="NeuNachher",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": 2049, "dpt_knx": "1.001 DPT_Switch"}],
+    )
+    with pytest.raises(InvalidInputError):
+        server.gpa_upload_to_x1(
+            session_id,
+            host=HOST,
+            username="device",
+            password_env_var="PYGIRA_TEST_PASSWORD",
+            confirmation_token=preview["confirmation_token"],
+        )
+
+
+def test_upload_rejects_host_mismatch_from_export_source(
+    gpa_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYGIRA_TEST_PASSWORD", "secret")
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    # Simulate having come from an export by setting source_host directly.
+    server._sessions.get(session_id).source_host = HOST
+    with pytest.raises(InvalidInputError):
+        server.gpa_preview_upload(session_id, host="10.0.0.9")
+
+
+@respx.mock
+def test_upload_calls_import_project_with_confirmed_token(
+    gpa_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYGIRA_TEST_PASSWORD", "secret")
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    preview = server.gpa_preview_upload(session_id, host=HOST)
+
+    route = respx.post(f"https://{HOST}:4433/service/configuration/operations/import").mock(
+        return_value=Response(200, text="OK")
+    )
+    result = server.gpa_upload_to_x1(
+        session_id,
+        host=HOST,
+        username="device",
+        password_env_var="PYGIRA_TEST_PASSWORD",
+        confirmation_token=preview["confirmation_token"],
+    )
+    assert route.called
+    assert result["device_message"] == "OK"
+    assert result["diff"] == {"added": [], "removed": []}
+
+
+def test_upload_missing_password_env_var_raises(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    preview = server.gpa_preview_upload(session_id, host=HOST)
+    with pytest.raises(InvalidInputError):
+        server.gpa_upload_to_x1(
+            session_id,
+            host=HOST,
+            username="device",
+            password_env_var="PYGIRA_DOES_NOT_EXIST_VAR",
+            confirmation_token=preview["confirmation_token"],
+        )

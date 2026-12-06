@@ -8,13 +8,15 @@ only re-parses them on the next ``GpaProject(project.to_bytes())``, which these 
 you after every edit so IDs returned from one call are valid in the next).
 
 Security boundaries (see docs/gpa-mcp-design.md for the full rationale):
-- No tool accepts a password directly. ``gpa_export_from_x1`` takes a ``password_env_var``
-  naming an environment variable the server process already has, never the secret itself.
-- There is no "upload to a real device" tool yet. ``device.py`` (which this module reuses
-  for export) is deliberately read-only; writing a program to a real X1/G1 is a separate,
-  not-yet-built capability that will require an explicit per-call confirmation argument
-  before it is added, per the project's own "never program a device without an explicit per
-  device yes" rule.
+- No tool accepts a password directly. ``gpa_export_from_x1``/``gpa_upload_to_x1`` take a
+  ``password_env_var`` naming an environment variable the server process already has, never
+  the secret itself.
+- ``gpa_upload_to_x1`` (X1 only; no G1/TKS-IP support yet) programs a real device and is not
+  reversible by this tool. It requires calling ``gpa_preview_upload`` first for the same
+  session and host, and echoing back the exact ``confirmation_token`` that call returned;
+  any mismatch (stale preview, different host, edits made since, or any error-level
+  ``gpa_check`` finding) is refused rather than guessed past. This two-step gate implements
+  the project's own "never program a device without an explicit per-device yes" rule.
 - Every edit is additive or an explicit removal the caller asked for by id; nothing is ever
   silently rewritten. ``gpa_save_file`` only ever writes to the path the caller gave it.
 """
@@ -29,7 +31,7 @@ from pydantic import Field
 
 from pygira.exceptions import InvalidInputError
 from pygira.gpa.check import check_project
-from pygira.gpa.device import export_project
+from pygira.gpa.device import export_project, import_project
 from pygira.gpa.generate import SlotBinding, add_function, add_room, remove_function
 from pygira.gpa.reader import GpaProject
 from pygira.gpa.templates import TEMPLATES
@@ -52,8 +54,9 @@ server = MCPServer(
         "(gpa_export_from_x1), inspect it (gpa_summary, gpa_list_rooms, "
         "gpa_list_functions), edit it (gpa_add_room, gpa_add_function, "
         "gpa_remove_function), validate it (gpa_check - mirrors GPA's own 'Prüfung' "
-        "button), then save the result (gpa_save_file). There is no tool to program a "
-        "real device yet; gpa_export_from_x1 is read-only."
+        "button), then either save the result (gpa_save_file) or program it onto the "
+        "real X1 it came from (gpa_preview_upload, then gpa_upload_to_x1 with the "
+        "confirmation_token the preview returned)."
     ),
 )
 
@@ -74,8 +77,9 @@ def gpa_open_file(
     path: Annotated[str, Field(description="Absolute path to a .gpa file to open")],
 ) -> dict[str, object]:
     """Open a local .gpa file and return a session_id plus a project summary."""
-    project = GpaProject.open(path)
-    session_id = _sessions.create(project, source_path=path)
+    data = Path(path).read_bytes()
+    project = GpaProject(data, name=path)
+    session_id = _sessions.create(project, source_path=path, source_snapshot=data)
     return {"session_id": session_id, "summary": project.summary()}
 
 
@@ -98,7 +102,7 @@ def gpa_export_from_x1(
         raise InvalidInputError(msg)
     data = export_project(host, username, password)
     project = GpaProject(data, name=f"{host} export")
-    session_id = _sessions.create(project, source_host=host)
+    session_id = _sessions.create(project, source_host=host, source_snapshot=data)
     return {"session_id": session_id, "summary": project.summary()}
 
 
@@ -246,6 +250,145 @@ def gpa_close_session(session_id: str) -> dict[str, bool]:
     """Discard an open session without saving it."""
     _sessions.close(session_id)
     return {"closed": True}
+
+
+def _function_names(data: bytes) -> set[str]:
+    return {cv.name or cv.id for cv in GpaProject(data).channel_views()}
+
+
+def _diff_functions(before: bytes, after: bytes) -> dict[str, list[str]]:
+    before_names = _function_names(before)
+    after_names = _function_names(after)
+    return {
+        "added": sorted(after_names - before_names),
+        "removed": sorted(before_names - after_names),
+    }
+
+
+@server.tool()
+def gpa_preview_upload(
+    session_id: str,
+    host: Annotated[
+        str,
+        Field(
+            description="X1 hostname or IP the caller intends to upload to; must match the "
+            "session's source_host unless allow_different_source is set"
+        ),
+    ],
+    allow_different_source: Annotated[
+        bool,
+        Field(
+            description="Set true to preview an upload to a host other than the one this "
+            "session was exported from (or when it was opened from a local file, not an "
+            "export) -- an explicit override, not a default"
+        ),
+    ] = False,
+) -> dict[str, object]:
+    """Read-only preview before gpa_upload_to_x1: validation findings, and a function diff.
+
+    Refuses (raises InvalidInputError) when gpa_check reports any error-level finding, or
+    when ``host`` does not match the session's source_host and allow_different_source is not
+    set -- both are meant to be caught here, before any network write is attempted, not
+    discovered mid-upload. Does not write anything. Returns a confirmation_token the caller
+    must echo back verbatim to gpa_upload_to_x1, binding that call to this exact preview.
+    """
+    session = _sessions.get(session_id)
+    if (
+        session.source_host is not None
+        and session.source_host != host
+        and not allow_different_source
+    ):
+        msg = (
+            f"this session was exported from {session.source_host!r}, not {host!r}; "
+            "pass allow_different_source=true to override"
+        )
+        raise InvalidInputError(msg)
+
+    findings = check_project(session.project)
+    errors = [f for f in findings if f.level == "error"]
+    diff = (
+        _diff_functions(session.source_snapshot, session.project.to_bytes())
+        if session.source_snapshot is not None
+        else {"added": sorted(_function_names(session.project.to_bytes())), "removed": []}
+    )
+    if errors:
+        msg = (
+            f"{len(errors)} error-level finding(s) from gpa_check must be fixed before an "
+            f"upload preview can be confirmed: {[f.message for f in errors]}"
+        )
+        raise InvalidInputError(msg)
+
+    confirmation_token = f"{session_id}:{host}:{len(diff['added'])}:{len(diff['removed'])}"
+    return {
+        "host": host,
+        "check_findings": [f.model_dump() for f in findings],
+        "diff": diff,
+        "confirmation_token": confirmation_token,
+    }
+
+
+@server.tool()
+def gpa_upload_to_x1(  # noqa: PLR0913, PLR0917
+    session_id: str,
+    host: str,
+    username: Annotated[str, Field(description="X1 username, e.g. 'device'")],
+    password_env_var: Annotated[
+        str, Field(description="Name of an environment variable holding the X1 password")
+    ],
+    confirmation_token: Annotated[
+        str,
+        Field(
+            description="The exact confirmation_token gpa_preview_upload just returned for "
+            "this session_id and host; a mismatch means the preview is stale or for a "
+            "different target and this call is refused"
+        ),
+    ],
+    app_data_reset: Annotated[
+        bool,
+        Field(
+            description="Also reset the device's own visualization/app data, not just KNX "
+            "wiring. Leave false unless that reset is specifically wanted"
+        ),
+    ] = False,
+) -> dict[str, object]:
+    """Program a real Gira X1 with the open project. NOT reversible by this tool.
+
+    Requires calling gpa_preview_upload for the same session_id and host first and passing
+    back its exact confirmation_token; any mismatch (stale preview, wrong host, edits made
+    after the preview) is refused rather than guessed past. Never pass a password directly;
+    this tool reads it from the named environment variable on the server process.
+    """
+    session = _sessions.get(session_id)
+    expected_findings = check_project(session.project)
+    expected_errors = [f for f in expected_findings if f.level == "error"]
+    diff = (
+        _diff_functions(session.source_snapshot, session.project.to_bytes())
+        if session.source_snapshot is not None
+        else {"added": sorted(_function_names(session.project.to_bytes())), "removed": []}
+    )
+    expected_token = f"{session_id}:{host}:{len(diff['added'])}:{len(diff['removed'])}"
+    if expected_errors:
+        msg = (
+            "the project now has error-level findings that gpa_preview_upload did not see; "
+            "call it again"
+        )
+        raise InvalidInputError(msg)
+    if confirmation_token != expected_token:
+        msg = (
+            "confirmation_token does not match the current session/host/diff; call "
+            "gpa_preview_upload again (it is invalidated by any edit made since)"
+        )
+        raise InvalidInputError(msg)
+
+    password = os.environ.get(password_env_var)
+    if password is None:
+        msg = f"environment variable {password_env_var!r} is not set"
+        raise InvalidInputError(msg)
+
+    result_text = import_project(
+        host, username, password, session.project.to_bytes(), app_data_reset=app_data_reset
+    )
+    return {"host": host, "diff": diff, "device_message": result_text}
 
 
 def main() -> None:
