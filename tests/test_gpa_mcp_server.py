@@ -119,6 +119,91 @@ def test_add_function_still_accepts_integer_group_address(gpa_path: str) -> None
     assert dp["write_ga"] == "1/0/0"
 
 
+def test_update_function_renames_and_rebinds(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Altname",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/0"}],
+    )
+    cv_id = added["channelview_id"]
+
+    result = server.gpa_update_function(
+        session_id,
+        cv_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Neuname",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/1", "status_ga": "1/4/0"}],
+    )
+    assert result["updated"] is True
+
+    functions = server.gpa_list_functions(session_id)
+    assert any(f["id"] == cv_id and f["name"] == "Neuname" for f in functions)
+
+    (dp,) = server.gpa_function_datapoints(session_id, cv_id)
+    assert dp["write_ga"] == "1/1/1"
+    assert dp["read_ga"] == "1/4/0"
+
+
+def test_update_function_name_only_leaves_bindings(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Altname",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/0"}],
+    )
+    cv_id = added["channelview_id"]
+    server.gpa_update_function(
+        session_id, cv_id, channel_type_urn="de.gira.schema.channels.Switch", name="Neuname"
+    )
+    (dp,) = server.gpa_function_datapoints(session_id, cv_id)
+    assert dp["write_ga"] == "1/1/0"
+
+
+def test_room_crud_rename_list_remove(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    new_room = server.gpa_add_room(session_id, parent_id="loc1", name="Testzimmer")
+    room_id = new_room["room_id"]
+
+    server.gpa_update_room(session_id, room_id, name="Umbenannt")
+    rooms = server.gpa_list_rooms(session_id)
+    assert any(r["id"] == room_id and r["name"] == "Umbenannt" for r in rooms)
+
+    assert server.gpa_room_functions(session_id, room_id) == []
+
+    removed = server.gpa_remove_room(session_id, room_id)
+    assert removed["removed"] is True
+    rooms_after = server.gpa_list_rooms(session_id)
+    assert not any(r["id"] == room_id for r in rooms_after)
+
+
+def test_remove_room_refuses_when_not_empty_then_force(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Testlicht",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/0"}],
+    )
+    cv_id = added["channelview_id"]
+
+    with pytest.raises(ValueError, match="force"):
+        server.gpa_remove_room(session_id, "room1")
+
+    removed = server.gpa_remove_room(session_id, "room1", force=True)
+    assert removed["removed"] is True
+    functions_after = server.gpa_list_functions(session_id)
+    assert not any(f["id"] == cv_id for f in functions_after)
+
+
 def test_unknown_channel_type_urn_raises_invalid_input(gpa_path: str) -> None:
     session_id = server.gpa_open_file(gpa_path)["session_id"]
     with pytest.raises(InvalidInputError):

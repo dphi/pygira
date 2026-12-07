@@ -230,6 +230,41 @@ Fix the finding `gpa_check` names (it includes the GPA source class and exact me
 retrying the preview — do not add `app_data_reset=true` or any other flag hoping it bypasses
 validation; it does not, and app data reset is unrelated to a logic validation error.
 
+## Updating and deleting rooms and functions
+
+Both rooms and functions have full CRUD: `gpa_add_room`/`gpa_update_room`/`gpa_remove_room`,
+`gpa_add_function`/`gpa_update_function`/`gpa_remove_function`.
+
+```jsonc
+// Rename a function and replace ALL of its bindings (not a per-slot patch):
+gpa_update_function(
+  session_id="3fa8…",
+  channelview_id="f1a2…",
+  channel_type_urn="de.gira.schema.channels.Switch",   // the function's OWN type, not a conversion
+  name="Küche Arbeitslicht (neu)",
+  bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/9", "status_ga": "1/4/9"}]
+)
+// -> {"updated": true}
+
+// Rename only, bindings untouched:
+gpa_update_function(session_id="3fa8…", channelview_id="f1a2…",
+                     channel_type_urn="de.gira.schema.channels.Switch", name="Neuer Name")
+
+// Rename/re-icon a room (never re-parents it):
+gpa_update_room(session_id="3fa8…", room_id="9ce7efd9-...", name="Küche (EG)")
+
+// A room refuses deletion while it still has functions:
+gpa_remove_room(session_id="3fa8…", room_id="9ce7efd9-...")
+// -> ValueError: "room 9ce7efd9-... still has 1 function(s) (f1a2…); pass force=True to remove them too"
+
+// force=true removes the room's functions first, then the room itself:
+gpa_remove_room(session_id="3fa8…", room_id="9ce7efd9-...", force=true)
+```
+
+`gpa_update_function`'s id, device link, timer slot and room/trade placement never change —
+only its name and/or bindings do. `gpa_update_room` never moves a room to a new parent; a
+room's children do not follow a bare field edit, so re-parenting is not offered here.
+
 ## Common mistakes this server is built to catch
 
 - **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are

@@ -42,6 +42,10 @@ from pygira.gpa.generate import (
     add_room,
     function_datapoints,
     remove_function,
+    remove_room,
+    room_functions,
+    update_function,
+    update_room,
 )
 from pygira.gpa.reader import GpaProject, format_group_address, parse_group_address
 from pygira.gpa.templates import TEMPLATES
@@ -62,8 +66,9 @@ server = MCPServer(
     instructions=(
         "Open a .gpa project file (gpa_open_file) or export one from a Gira X1 "
         "(gpa_export_from_x1), inspect it (gpa_summary, gpa_list_rooms, "
-        "gpa_list_functions, gpa_function_datapoints), edit it (gpa_add_room, "
-        "gpa_add_function, gpa_remove_function - group addresses always as a "
+        "gpa_list_functions, gpa_function_datapoints, gpa_room_functions), edit rooms "
+        "(gpa_add_room, gpa_update_room, gpa_remove_room) and functions (gpa_add_function, "
+        "gpa_update_function, gpa_remove_function - group addresses always as a "
         "'main/middle/sub' string, e.g. '1/1/0', never a hand-computed integer), "
         "validate it (gpa_check - mirrors GPA's own 'Prüfung' button), then either save "
         "the result (gpa_save_file) or program it onto the real X1 it came from "
@@ -75,6 +80,23 @@ server = MCPServer(
 _sessions = SessionStore()
 
 
+_BINDINGS_DESCRIPTION = (
+    "One entry per bound slot: {'slot_name': str, "
+    "'read_write_ga': 'main/middle/sub' (e.g. '1/1/0') or int, "
+    "'dpt_knx': str (optional, e.g. '1.001 DPT_Switch'), "
+    "'write_only': bool (optional, true for a pure command slot nothing reads back), "
+    "'status_ga': 'main/middle/sub' or int (optional, a separate status/feedback GA if "
+    "the device echoes state on a different address -- only set this when a real device "
+    "com-object is confirmed to send on it, with its own 'read' flag set; a status GA "
+    "that exists only as a name with no real sender leaves the datapoint waiting forever "
+    "for a reply that never comes)}. A non-write-only slot reads its initial value from "
+    "the KNX bus on startup (GPA's 'Initialwert: Vom KNX Bus lesen'); write_only=true "
+    "slots do not, since there is nothing to read back. "
+    "Always give group addresses as the 'main/middle/sub' string, never a hand-computed "
+    "integer -- that bit math is easy to get wrong."
+)
+
+
 def _require_template(channel_type_urn: str) -> object:
     template = TEMPLATES.get(channel_type_urn)
     if template is None:
@@ -82,6 +104,19 @@ def _require_template(channel_type_urn: str) -> object:
         msg = f"unknown channel_type_urn {channel_type_urn!r}; known templates: {known}"
         raise InvalidInputError(msg)
     return template
+
+
+def _parse_bindings(bindings: list[dict[str, object]]) -> list[SlotBinding]:
+    return [
+        SlotBinding(
+            slot_name=b["slot_name"],  # type: ignore[arg-type]
+            read_write_ga=_parse_ga(b.get("read_write_ga")),
+            dpt_knx=b.get("dpt_knx", ""),  # type: ignore[arg-type]
+            write_only=bool(b.get("write_only", False)),
+            status_ga=_parse_ga(b.get("status_ga")),
+        )
+        for b in bindings
+    ]
 
 
 def _parse_ga(value: object) -> int | None:
@@ -230,6 +265,47 @@ def gpa_add_room(
 
 
 @server.tool()
+def gpa_update_room(
+    session_id: str,
+    room_id: str,
+    name: Annotated[str | None, Field(description="New name; omit to leave it unchanged")] = None,
+    icon_id: Annotated[str | None, Field(description="New icon id; omit to leave it unchanged")] = (
+        None
+    ),
+) -> dict[str, bool]:
+    """Rename a room/floor and/or change its icon. Does not move it to a new parent."""
+    session = _sessions.get(session_id)
+    update_room(session.project, room_id, name=name, icon_id=icon_id)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"updated": True}
+
+
+@server.tool()
+def gpa_room_functions(session_id: str, room_id: str) -> list[str]:
+    """List the channelview ids of every function filed under this room."""
+    return room_functions(_sessions.get(session_id).project, room_id)
+
+
+@server.tool()
+def gpa_remove_room(
+    session_id: str,
+    room_id: str,
+    force: Annotated[
+        bool,
+        Field(
+            description="Room still has functions in it: pass true to remove them too. "
+            "Default false refuses rather than silently taking them down as a side effect."
+        ),
+    ] = False,
+) -> dict[str, bool]:
+    """Remove a room/floor. Refuses if it still has functions unless force=true."""
+    session = _sessions.get(session_id)
+    remove_room(session.project, room_id, force=force)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"removed": True}
+
+
+@server.tool()
 def gpa_add_function(  # noqa: PLR0913, PLR0917
     session_id: str,
     channel_type_urn: Annotated[
@@ -245,35 +321,12 @@ def gpa_add_function(  # noqa: PLR0913, PLR0917
     name: str,
     room_id: str,
     trade_id: str,
-    bindings: Annotated[
-        list[dict[str, object]],
-        Field(
-            description=(
-                "One entry per bound slot: {'slot_name': str, "
-                "'read_write_ga': 'main/middle/sub' (e.g. '1/1/0') or int, "
-                "'dpt_knx': str (optional, e.g. '1.001 DPT_Switch'), "
-                "'write_only': bool (optional), "
-                "'status_ga': 'main/middle/sub' or int (optional, a separate status/"
-                "feedback GA if the device echoes state on a different address)}. "
-                "Always give group addresses as the 'main/middle/sub' string, never a "
-                "hand-computed integer -- that bit math is easy to get wrong."
-            )
-        ),
-    ],
+    bindings: Annotated[list[dict[str, object]], Field(description=_BINDINGS_DESCRIPTION)],
 ) -> dict[str, str]:
     """Add a function (channelview + KNX bindings) to a room. Returns its new channelview id."""
     template = _require_template(channel_type_urn)
     session = _sessions.get(session_id)
-    slot_bindings = [
-        SlotBinding(
-            slot_name=b["slot_name"],  # type: ignore[arg-type]
-            read_write_ga=_parse_ga(b.get("read_write_ga")),
-            dpt_knx=b.get("dpt_knx", ""),  # type: ignore[arg-type]
-            write_only=bool(b.get("write_only", False)),
-            status_ga=_parse_ga(b.get("status_ga")),
-        )
-        for b in bindings
-    ]
+    slot_bindings = _parse_bindings(bindings)
     cv_id = add_function(
         session.project,
         template,  # type: ignore[arg-type]
@@ -285,6 +338,38 @@ def gpa_add_function(  # noqa: PLR0913, PLR0917
     session.created_functions.append(cv_id)
     _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
     return {"channelview_id": cv_id}
+
+
+@server.tool()
+def gpa_update_function(
+    session_id: str,
+    channelview_id: str,
+    channel_type_urn: Annotated[
+        str, Field(description="Must be the function's OWN channel type; this is not a conversion")
+    ],
+    name: Annotated[str | None, Field(description="New name; omit to leave it unchanged")] = None,
+    bindings: Annotated[
+        list[dict[str, object]] | None,
+        Field(
+            description=_BINDINGS_DESCRIPTION
+            + " Omit entirely (None) to leave existing bindings untouched; passing a list "
+            "REPLACES ALL of them, not just one slot."
+        ),
+    ] = None,
+) -> dict[str, bool]:
+    """Rename a function and/or replace its bindings. Keeps its id and placement."""
+    template = _require_template(channel_type_urn)
+    session = _sessions.get(session_id)
+    slot_bindings = _parse_bindings(bindings) if bindings is not None else None
+    update_function(
+        session.project,
+        channelview_id,
+        template,  # type: ignore[arg-type]
+        name=name,
+        bindings=slot_bindings,
+    )
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"updated": True}
 
 
 @server.tool()
