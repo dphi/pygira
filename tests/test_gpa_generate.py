@@ -8,10 +8,17 @@ from pygira.gpa import GpaProject, check_project
 from pygira.gpa.generate import (
     SlotBinding,
     add_function,
+    add_logic_node,
+    add_logic_page,
     add_room,
+    bind_logic_node_datapoint,
+    connect_logic_nodes,
+    function_datapoints,
     remove_function,
+    remove_logic_node,
     remove_room,
     room_functions,
+    set_logic_node_param,
     update_function,
     update_room,
 )
@@ -567,3 +574,184 @@ def test_remove_room_empty_room_succeeds_without_force() -> None:
     remove_room(q, new_room_id)
     r = GpaProject(q.to_bytes())
     assert r.by_id(new_room_id) is None
+
+
+def test_add_logic_page_roundtrips() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Neues Blatt")
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Neues Blatt"]
+    assert page.id == page_id
+    assert page.device_id == "d1"
+    assert page.is_active
+
+
+def test_add_logic_node_fills_required_ports_from_params() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt2")
+    q = GpaProject(p.to_bytes())
+    node_id = add_logic_node(
+        q,
+        page_id,
+        "LogicModule.Nodes.AndGate",
+        x=10,
+        y=20,
+        params={"Input1": "True", "Input2": "False"},
+    )
+    r = GpaProject(q.to_bytes())
+    (page,) = [pg for pg in r.logic_pages() if pg.name == "Blatt2"]
+    (node,) = page.nodes
+    assert node.id == node_id
+    assert node.type == "LogicModule.Nodes.AndGate"
+    assert (node.x, node.y) == (10, 20)
+    by_name = {p_.name: p_ for p_ in node.inputs}
+    assert by_name["Input1"].value == "True" and not by_name["Input1"].is_null
+    assert by_name["Input2"].value == "False" and not by_name["Input2"].is_null
+    assert by_name["InputCount"].value == "2"
+
+
+def test_add_logic_node_leaves_unfilled_required_port_null() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt3")
+    q = GpaProject(p.to_bytes())
+    add_logic_node(q, page_id, "LogicModule.Nodes.NotGate")
+    r = GpaProject(q.to_bytes())
+    (page,) = [pg for pg in r.logic_pages() if pg.name == "Blatt3"]
+    (node,) = page.nodes
+    (inp,) = node.inputs
+    assert inp.name == "Input"
+    assert inp.is_null
+
+
+def test_add_logic_node_rejects_unknown_type() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt4")
+    q = GpaProject(p.to_bytes())
+    with pytest.raises(ValueError, match="not in the bundled catalog"):
+        add_logic_node(q, page_id, "Not.A.Real.Node")
+
+
+def test_connect_logic_nodes_wires_and_marks_connected() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt5")
+    q = GpaProject(p.to_bytes())
+    n1 = add_logic_node(q, page_id, "LogicModule.Nodes.AndGate")
+    n2 = add_logic_node(q, page_id, "LogicModule.Nodes.NotGate")
+    r = GpaProject(q.to_bytes())
+    connect_logic_nodes(r, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Input")
+    s = GpaProject(r.to_bytes())
+    (page,) = [pg for pg in s.logic_pages() if pg.name == "Blatt5"]
+    (conn,) = page.connections
+    assert (conn.from_node, conn.from_port, conn.to_node, conn.to_port) == (
+        n1,
+        "Output",
+        n2,
+        "Input",
+    )
+    nodes = {n.id: n for n in page.nodes}
+    and_output = next(p_ for p_ in nodes[n1].outputs if p_.name == "Output")
+    not_input = next(p_ for p_ in nodes[n2].inputs if p_.name == "Input")
+    assert and_output.is_connected
+    assert not_input.is_connected
+
+
+def test_connect_logic_nodes_rejects_unknown_node() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt6")
+    q = GpaProject(p.to_bytes())
+    n1 = add_logic_node(q, page_id, "LogicModule.Nodes.AndGate")
+    r = GpaProject(q.to_bytes())
+    with pytest.raises(ValueError, match="not found"):
+        connect_logic_nodes(
+            r, page_id, from_node=n1, from_port="Output", to_node="missing", to_port="Input"
+        )
+
+
+def test_set_logic_node_param_updates_a_numbered_list_slot() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt7")
+    q = GpaProject(p.to_bytes())
+    node_id = add_logic_node(q, page_id, "LogicModule.Nodes.AndGate")
+    r = GpaProject(q.to_bytes())
+    set_logic_node_param(r, node_id, "Input1", "True")
+    s = GpaProject(r.to_bytes())
+    (page,) = [pg for pg in s.logic_pages() if pg.name == "Blatt7"]
+    (node,) = page.nodes
+    port = next(p_ for p_ in node.inputs if p_.name == "Input1")
+    assert port.value == "True"
+    assert not port.is_null
+
+
+def test_set_logic_node_param_rejects_datapoint_port() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt8")
+    q = GpaProject(p.to_bytes())
+    node_id = add_logic_node(q, page_id, "LogicModule.Nodes.DatapointAction")
+    r = GpaProject(q.to_bytes())
+    with pytest.raises(ValueError, match="DATAPOINT port"):
+        set_logic_node_param(r, node_id, "datapoint", "x")
+
+
+def test_bind_logic_node_datapoint_sets_entity_id() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (kdp,) = function_datapoints(q, cv_id)
+    page_id = add_logic_page(q, device_id="d1", name="Blatt9")
+    r = GpaProject(q.to_bytes())
+    node_id = add_logic_node(r, page_id, "LogicModule.Nodes.DatapointAction")
+    s = GpaProject(r.to_bytes())
+    bind_logic_node_datapoint(s, node_id, "datapoint", kdp.id)
+    t = GpaProject(s.to_bytes())
+    (page,) = [pg for pg in t.logic_pages() if pg.name == "Blatt9"]
+    (node,) = page.nodes
+    port = next(p_ for p_ in node.inputs if p_.name == "datapoint")
+    assert port.entity_id == kdp.id
+
+
+def test_bind_logic_node_datapoint_rejects_unknown_datapoint() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt10")
+    q = GpaProject(p.to_bytes())
+    node_id = add_logic_node(q, page_id, "LogicModule.Nodes.DatapointAction")
+    r = GpaProject(q.to_bytes())
+    with pytest.raises(ValueError, match="KnxDataPoint"):
+        bind_logic_node_datapoint(r, node_id, "datapoint", "not-a-real-id")
+
+
+def test_remove_logic_node_drops_touching_connections() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt11")
+    q = GpaProject(p.to_bytes())
+    n1 = add_logic_node(q, page_id, "LogicModule.Nodes.AndGate")
+    n2 = add_logic_node(q, page_id, "LogicModule.Nodes.NotGate")
+    r = GpaProject(q.to_bytes())
+    connect_logic_nodes(r, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Input")
+    s = GpaProject(r.to_bytes())
+    remove_logic_node(s, n2)
+    t = GpaProject(s.to_bytes())
+    (page,) = [pg for pg in t.logic_pages() if pg.name == "Blatt11"]
+    assert [n.id for n in page.nodes] == [n1]
+    assert page.connections == ()
+
+
+def test_new_logic_sheet_has_no_findings_beyond_the_unwired_required_ports() -> None:
+    """A freshly built, unwired node is expected to fail check_project the same way a real
+    unwired reference sheet does (confirmed against "W16 Oben alle logikmodule",
+    2026-12-06) -- this only checks that building one adds no *other* kind of finding."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Blatt12")
+    q = GpaProject(p.to_bytes())
+    add_logic_node(q, page_id, "LogicModule.Nodes.ClockGenerator", params={"HasRestart": "false"})
+    r = GpaProject(q.to_bytes())
+    findings = check_project(r)
+    node_findings = [f for f in findings if f.node and f.page == "Blatt12"]
+    rules = {f.rule for f in node_findings}
+    assert rules <= {"logic.port-null", "logic.port-unconnected"}

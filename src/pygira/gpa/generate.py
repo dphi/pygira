@@ -44,9 +44,11 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from lxml import etree
 
+from pygira.gpa.catalog import load_catalog
 from pygira.gpa.templates import VALUE_TYPE_URNS
 
 if TYPE_CHECKING:
+    from pygira.gpa.catalog import NodeCatalog, NodeSpec, PortSpec
     from pygira.gpa.reader import Entity, GpaProject
     from pygira.gpa.templates import ChannelTemplate
 
@@ -801,14 +803,418 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
     project.remove_member(cv.path)
 
 
+# -- logic pages, nodes and connections -------------------------------------------------
+#
+# A logic sheet is a ``Logicpage`` entity holding ``LogicNode`` children (one XML file
+# each) and ``LogicConnection`` children that wire a node's output port to another node's
+# input port by id+name (confirmed against a real GPA 6.1.2 export listing every logic
+# module, see docs/gpa-source-analysis.md and the "W16 Oben alle logikmodule" sheet).
+#
+# Unlike a function's KNX binding (a separate KnxDataPoint entity linked via a cv2kd
+# association), a logic node's own DATAPOINT-typed port carries the bound KnxDataPoint's
+# id directly as an XML attribute (``Type="datapoint" EntityId="<id>"``) -- no association
+# entity involved. The bound KnxDataPoint itself must already exist (e.g. one a function's
+# binding created); this module does not create new KnxDataPoints for logic node ports.
+#
+# Every project has exactly one ``Logic`` singleton per application (folder
+# ``applications/$<app-id>/logic/$<logic-id>``, entity tag ``Logic``), found once and
+# reused for every page -- GPA does not create a new one per device or per page.
+
+_LOGIC_FOLDER_KIND = "logic"
+
+
+def _logic_folder(project: GpaProject) -> Entity:
+    """Return the project's one ``Logic`` singleton (parent folder of all logic pages)."""
+    folder = next(
+        (e for e in project.entities.values() if e.root_tag == "Logic"),
+        None,
+    )
+    if folder is None:
+        msg = "project has no Logic folder; GPA creates one per application automatically"
+        raise ValueError(msg)
+    return folder
+
+
+def add_logic_page(project: GpaProject, *, device_id: str, name: str) -> str:
+    """Add an empty logic sheet for ``device_id`` (e.g. the X1) and return its entity id.
+
+    ``device_id`` is the device the sheet runs on, written to the page's own ``DeviceId``
+    field (confirmed against a real export: GPA's "W16 Oben alle logikmodule" sheet has
+    ``DeviceId`` set to the X1's device id). It is not validated against the project's
+    device list here; pass ``GpaProject.by_id`` on a known device entity's id.
+    """
+    folder = _logic_folder(project)
+    page_id = _new_id()
+    page_path = f"{folder.path.removesuffix('.xml')}/logicpages/${page_id}"
+    project.set_member(
+        f"{page_path}.xml",
+        _entity_xml(
+            "Logicpage",
+            page_id,
+            name,
+            {
+                "LogicPageName": name,
+                "SmartIndex": "1",
+                "DeviceId": device_id,
+                "IsActive": "True",
+                "Tags": "",
+            },
+        ),
+    )
+    return page_id
+
+
+def _node_spec(catalog: NodeCatalog, node_type: str) -> NodeSpec:
+    spec = catalog.get(node_type)
+    if spec is None:
+        msg = f"unknown logic node type {node_type!r}; not in the bundled catalog"
+        raise ValueError(msg)
+    return spec
+
+
+def _port_xml(port: PortSpec, *, value: str | None, is_null: bool, entity_id: str | None) -> str:
+    """Build one ``<conf:Parameter>`` element for a node's ``Inputs``/``Outputs`` list.
+
+    Matches the attribute shapes a real GPA export uses for each port kind (confirmed
+    against the "Und-Gatter"/"Ausgang" nodes in the "W16 Oben alle logikmodule" sheet):
+    a wired input carries ``IsInput="True" IsConnected="..."``; a plain parameter carries
+    only ``IsNull``/``Value``; a ``DATAPOINT`` port carries ``Type="datapoint"`` plus
+    ``EntityId`` instead of ``Value``.
+    """
+    attrs = [f'Name="{port.name}"']
+    if port.port_type == "DATAPOINT":
+        attrs.insert(0, 'Type="datapoint"')
+        if entity_id:
+            attrs.append(f'EntityId="{entity_id}"')
+    else:
+        attrs.insert(0, f'IsNull="{"TRUE" if is_null else "FALSE"}"')
+        if not is_null and value is not None:
+            attrs.append(f'Value="{value}"')
+    attrs.append(f'IsVisible="{"True" if port.default_shown else "False"}"')
+    if port.kind == "input":
+        attrs.append('IsInput="True"')
+        attrs.append('IsConnected="False"')
+    elif port.kind == "output":
+        attrs.append('IsConnected="False"')
+    attrs.append(f'EffectivePortType="{port.port_type}"')
+    attrs.append(f'MinimalPortType="{port.port_type}"')
+    return f"<conf:Parameter {' '.join(attrs)} />"
+
+
+_DEFAULT_LIST_COUNT = 2
+
+
+def _count_param_name(spec: NodeSpec, list_prefix: str) -> str | None:
+    """Return the ``...Count`` parameter name that sizes a list port, if any.
+
+    Confirmed against real nodes: ``AndGate``'s ``Input`` list is sized by ``InputCount``,
+    ``MultiNodes.MultiGroups``'s ``Group`` list by ``GroupCount``, etc -- always a separate
+    ``parameter`` port whose own name is not the list port's name.
+    """
+    for p in spec.ports:
+        if p.kind == "parameter" and p.name.lower().startswith(list_prefix.lower()):
+            return p.name
+    return None
+
+
+def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node; see add_function
+    project: GpaProject,
+    page_id: str,
+    node_type: str,
+    *,
+    x: int = 0,
+    y: int = 0,
+    params: dict[str, str] | None = None,
+    list_counts: dict[str, int] | None = None,
+    catalog: NodeCatalog | None = None,
+) -> str:
+    """Add one logic node of ``node_type`` (e.g. ``LogicModule.Nodes.AndGate``) to a page.
+
+    ``params`` sets initial values for named ports, by their real on-wire name: a plain
+    port's own name (``"Active"``), or a numbered list slot's expanded name (``"Input1"``,
+    not the catalog's bare ``list_prefix="Input"``) -- matching what ``set_logic_node_param``
+    and a real GPA export both use. ``list_counts`` overrides how many numbered slots a
+    list port (e.g. ``Input`` on ``AndGate``, sized by its own ``InputCount`` parameter) is
+    given; omit to keep the node type's catalog default count (2, matching a real
+    "Und-Gatter"/"Oder-Gatter" node) or the project's own existing ``...Count`` value found
+    in ``params``. Required ports with no matching ``params`` entry are left
+    ``IsNull="True"`` -- GPA itself places a node this way before you fill it in, and
+    ``check_project`` will flag any still-empty required port, matching a real unwired
+    reference sheet (confirmed against "W16 Oben alle logikmodule", 2026-12-06).
+
+    Returns the new node's entity id. Raises ``ValueError`` if ``node_type`` is not in the
+    bundled catalog (``pygira.gpa.catalog.load_catalog``) or ``page_id`` is not a known
+    logic page.
+    """
+    page = project.by_id(page_id)
+    if page is None or page.root_tag != "Logicpage":
+        msg = f"logic page {page_id} not found"
+        raise ValueError(msg)
+    spec = _node_spec(catalog or load_catalog(), node_type)
+    params = params or {}
+    list_counts = list_counts or {}
+
+    node_id = _new_id()
+    node_path = f"{page.path.removesuffix('.xml')}/logicnodes/${node_id}"
+
+    def expand(port: PortSpec) -> list[tuple[PortSpec, str]]:
+        """Return ``(port, wire_name)`` pairs: one for a plain port, N for a list port."""
+        if not port.list_prefix:
+            return [(port, port.name)]
+        count_name = _count_param_name(spec, port.list_prefix)
+        count = list_counts.get(port.list_prefix)
+        if count is None and count_name is not None and count_name in params:
+            count = int(params[count_name])
+        if count is None:
+            count = int(port.default) if port.default and port.default.isdigit() else (
+                _DEFAULT_LIST_COUNT
+            )
+        return [(port, f"{port.list_prefix}{i}") for i in range(1, count + 1)]
+
+    def render(ports: list[PortSpec]) -> str:
+        out = []
+        for port in ports:
+            for base, wire_name in expand(port):
+                raw = params.get(wire_name)
+                value = raw if raw is not None else base.default
+                is_null = raw is None and base.default is None and base.kind != "output"
+                el = _port_xml(base, value=value, is_null=is_null, entity_id=None)
+                if wire_name != base.name:
+                    el = el.replace(f'Name="{base.name}"', f'Name="{wire_name}"', 1)
+                out.append(el)
+        return "".join(out)
+
+    inputs = [p for p in spec.ports if p.kind in ("input", "parameter")]
+    outputs = [p for p in spec.ports if p.kind == "output"]
+    body = (
+        f"<conf:EntityId>{node_id}</conf:EntityId>"
+        f"<conf:EntityName>{spec.name}</conf:EntityName>"
+        f"<conf:Type>{spec.type}</conf:Type>"
+        "<conf:Category />"
+        f"<conf:NodeName>{spec.name}</conf:NodeName>"
+        f"<conf:Version>{spec.version}</conf:Version>"
+        "<conf:FileContainerId></conf:FileContainerId>"
+        f"<conf:Location><conf:X>{x}</conf:X><conf:Y>{y}</conf:Y></conf:Location>"
+        f"<conf:Inputs>{render(inputs)}</conf:Inputs>"
+        f"<conf:Outputs>{render(outputs)}</conf:Outputs>"
+        f"<conf:IsConverter>{'True' if spec.is_converter else 'False'}</conf:IsConverter>"
+        "<conf:PortName />"
+        "<conf:PreviousNode />"
+        "<conf:NextNode />"
+        "<conf:ParentNode />"
+        "<conf:SelectedNodeColor>#FFFFFFFF</conf:SelectedNodeColor>"
+        "<conf:Notes />"
+    )
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<conf:LogicNode xmlns:conf="{NS}">{body}</conf:LogicNode>'
+    )
+    project.set_member(f"{node_path}.xml", xml.encode("utf-8"))
+    return node_id
+
+
+def _save_node(project: GpaProject, node: Entity) -> None:
+    """Write a logic node entity back after an in-place XML edit."""
+    project.set_member(
+        node.path, etree.tostring(node.element, xml_declaration=True, encoding="utf-8")
+    )
+
+
+def _logic_node_entity(project: GpaProject, node_id: str) -> Entity:
+    node = project.by_id(node_id)
+    if node is None or node.root_tag != "LogicNode":
+        msg = f"logic node {node_id} not found"
+        raise ValueError(msg)
+    return node
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _rewrite_ports(node: Entity, tag: str, port_name: str, new_xml: str) -> None:
+    """Replace the ``<conf:Parameter>`` for ``port_name`` inside ``<conf:Inputs>``/``Outputs``."""
+    for box in node.element:
+        if not isinstance(box.tag, str) or _local(box.tag) != tag:
+            continue
+        for p in list(box):
+            if p.get("Name") == port_name:
+                new_el = etree.fromstring(f'<root xmlns:conf="{NS}">{new_xml}</root>')[0]
+                box.replace(p, new_el)
+                return
+        msg = f"port {port_name!r} not found in <{tag}> of node {node.id}"
+        raise ValueError(msg)
+    msg = f"node {node.id} has no <{tag}> element"
+    raise ValueError(msg)
+
+
+def set_logic_node_param(
+    project: GpaProject,
+    node_id: str,
+    port_name: str,
+    value: str,
+    *,
+    catalog: NodeCatalog | None = None,
+) -> None:
+    """Set a logic node's parameter or input port to a plain (non-datapoint) value.
+
+    ``port_name`` matches a numbered list port's own name (e.g. ``Input1``, not the
+    catalog's ``list_prefix``). Raises ``ValueError`` if the node, its type's catalog spec,
+    or the named port is not found, or the port is a ``DATAPOINT`` port (use
+    ``bind_logic_node_datapoint`` for those).
+    """
+    node = _logic_node_entity(project, node_id)
+    spec = _node_spec(catalog or load_catalog(), node.get("Type") or "")
+    port = spec.port(port_name)
+    if port is None:
+        msg = f"{spec.type} has no port named {port_name!r}"
+        raise ValueError(msg)
+    if port.port_type == "DATAPOINT":
+        msg = f"port {port_name!r} is a DATAPOINT port; use bind_logic_node_datapoint"
+        raise ValueError(msg)
+    tag = "Outputs" if port.kind == "output" else "Inputs"
+    xml = _port_xml(port, value=value, is_null=False, entity_id=None).replace(
+        f'Name="{port.name}"', f'Name="{port_name}"'
+    )
+    _rewrite_ports(node, tag, port_name, xml)
+    _save_node(project, node)
+
+
+def bind_logic_node_datapoint(
+    project: GpaProject, node_id: str, port_name: str, knx_datapoint_id: str
+) -> None:
+    """Bind a logic node's ``DATAPOINT`` port to an existing ``KnxDataPoint`` entity's id.
+
+    Targets e.g. ``Eingang``/``Ausgang``'s ``datapoint`` port. The KnxDataPoint must
+    already exist -- typically one a function's binding created (``function_datapoints``
+    finds a function's own) -- this does not create a new one. Confirmed against a real
+    "Ausgang" node pointing at a KnxDataPoint by ``EntityId`` attribute, not an
+    association (see module docstring and ``docs/gpa-source-analysis.md``).
+    """
+    node = _logic_node_entity(project, node_id)
+    kdp = project.by_id(knx_datapoint_id)
+    if kdp is None or kdp.root_tag != "KnxDataPoint":
+        msg = f"KnxDataPoint {knx_datapoint_id} not found"
+        raise ValueError(msg)
+    found = False
+    for box in node.element:
+        if not isinstance(box.tag, str) or _local(box.tag) not in ("Inputs", "Outputs"):
+            continue
+        for p in box:
+            if p.get("Name") == port_name:
+                p.set("Type", "datapoint")
+                p.set("EntityId", knx_datapoint_id)
+                p.attrib.pop("IsNull", None)
+                p.attrib.pop("Value", None)
+                found = True
+    if not found:
+        msg = f"port {port_name!r} not found on logic node {node_id}"
+        raise ValueError(msg)
+    _save_node(project, node)
+
+
+def _mark_connected(node: Entity, port_name: str) -> None:
+    """Set ``IsConnected="True"`` on a port.
+
+    Matches what GPA itself does when a wire is drawn to or from it: a real export's
+    wired ports all carry it, an unwired port of the same node does not, and
+    ``check_project`` flags the mismatch otherwise.
+    """
+    for box in node.element:
+        if not isinstance(box.tag, str) or _local(box.tag) not in ("Inputs", "Outputs"):
+            continue
+        for p in box:
+            if p.get("Name") == port_name:
+                p.set("IsConnected", "True")
+                return
+
+
+def connect_logic_nodes(  # noqa: PLR0913 - one wire needs both ends' node+port; see add_function
+    project: GpaProject,
+    page_id: str,
+    *,
+    from_node: str,
+    from_port: str,
+    to_node: str,
+    to_port: str,
+) -> str:
+    """Wire ``from_node``'s output port to ``to_node``'s input port on the same page.
+
+    Creates one ``LogicConnection`` entity (schema confirmed against a real export's
+    "IsTwilight" -> "Input" wire) and sets ``IsConnected="True"`` on both ports, matching
+    what GPA itself does when a wire is drawn (an export's wired ports always carry it;
+    ``check_project`` flags the mismatch if it is missing). Does not check port type
+    compatibility or whether either port already has a different wire -- ``check_project``
+    flags both after the fact. Returns the new connection's entity id.
+    """
+    page = project.by_id(page_id)
+    if page is None or page.root_tag != "Logicpage":
+        msg = f"logic page {page_id} not found"
+        raise ValueError(msg)
+    from_entity = project.by_id(from_node)
+    to_entity = project.by_id(to_node)
+    if from_entity is None:
+        msg = f"logic node {from_node} not found"
+        raise ValueError(msg)
+    if to_entity is None:
+        msg = f"logic node {to_node} not found"
+        raise ValueError(msg)
+    _mark_connected(from_entity, from_port)
+    _mark_connected(to_entity, to_port)
+    _save_node(project, from_entity)
+    _save_node(project, to_entity)
+    conn_id = _new_id()
+    conn_path = f"{page.path.removesuffix('.xml')}/logicconnections/${conn_id}"
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<conf:LogicConnection xmlns:conf="{NS}">'
+        f"<conf:EntityId>{conn_id}</conf:EntityId>"
+        "<conf:EntityName>My connection</conf:EntityName>"
+        "<conf:Author></conf:Author>"
+        "<conf:LineType>ElbowArrow</conf:LineType>"
+        f"<conf:From>{from_node}</conf:From>"
+        f"<conf:To>{to_node}</conf:To>"
+        f"<conf:FromName>{from_port}</conf:FromName>"
+        f"<conf:ToName>{to_port}</conf:ToName>"
+        "<conf:IsUserModified>False</conf:IsUserModified>"
+        "<conf:ZOrder>1</conf:ZOrder>"
+        "<conf:IsVirtual>False</conf:IsVirtual>"
+        "<conf:Segments></conf:Segments>"
+        "</conf:LogicConnection>"
+    )
+    project.set_member(f"{conn_path}.xml", xml.encode("utf-8"))
+    return conn_id
+
+
+def remove_logic_node(project: GpaProject, node_id: str) -> None:
+    """Remove a logic node and every connection touching one of its ports.
+
+    Leaves the page and every other node untouched. Does not validate afterwards; call
+    ``check_project`` separately if needed.
+    """
+    node = _logic_node_entity(project, node_id)
+    for conn in [
+        e for e in project.entities.values() if e.kind == "logicconnections"
+    ]:
+        if conn.get("From") == node_id or conn.get("To") == node_id:
+            project.remove_member(conn.path)
+    project.remove_member(node.path)
+
+
 __all__ = [
     "SlotBinding",
     "add_function",
+    "add_logic_node",
+    "add_logic_page",
     "add_room",
+    "bind_logic_node_datapoint",
+    "connect_logic_nodes",
     "function_datapoints",
     "remove_function",
+    "remove_logic_node",
     "remove_room",
     "room_functions",
+    "set_logic_node_param",
     "update_function",
     "update_room",
 ]

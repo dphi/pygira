@@ -2,6 +2,23 @@
 
 from pygira.gpa.catalog import NodeCatalog, NodeSpec, PortSpec, load_catalog
 from pygira.gpa.check import Finding, check_project
+from pygira.gpa.generate import (
+    SlotBinding,
+    add_function,
+    add_logic_node,
+    add_logic_page,
+    add_room,
+    bind_logic_node_datapoint,
+    connect_logic_nodes,
+    function_datapoints,
+    remove_function,
+    remove_logic_node,
+    remove_room,
+    room_functions,
+    set_logic_node_param,
+    update_function,
+    update_room,
+)
 from pygira.gpa.reader import (
     Assoc,
     Entity,
@@ -36,4 +53,19 @@ __all__ = [
     "LogicPort",
     "format_group_address",
     "parse_group_address",
+    "SlotBinding",
+    "add_function",
+    "add_logic_node",
+    "add_logic_page",
+    "add_room",
+    "bind_logic_node_datapoint",
+    "connect_logic_nodes",
+    "function_datapoints",
+    "remove_function",
+    "remove_logic_node",
+    "remove_room",
+    "room_functions",
+    "set_logic_node_param",
+    "update_function",
+    "update_room",
 ]

@@ -102,6 +102,7 @@ def _build() -> bytes:
             "TypedElement", "room1", "Wohnzimmer"
         ),
         f"{P}/typedelements/$trade1.xml": _xml("TypedElement", "trade1", "Licht"),
+        f"{LOGIC}.xml": _xml("Logic", "33333333-3333-3333-3333-333333333333", "Logic"),
         f"{PAGE}.xml": _xml(
             "Logicpage",
             "44444444-4444-4444-4444-444444444444",
