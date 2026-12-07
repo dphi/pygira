@@ -265,6 +265,70 @@ gpa_remove_room(session_id="3fa8…", room_id="9ce7efd9-...", force=true)
 only its name and/or bindings do. `gpa_update_room` never moves a room to a new parent; a
 room's children do not follow a bare field edit, so re-parenting is not offered here.
 
+## Building a logic sheet
+
+A logic sheet is a page of wired nodes (gates, timers, converters, datapoint I/O). The
+three-step shape: add a page, add nodes onto it, wire them together.
+
+```jsonc
+// 1. Create an empty sheet for a device (usually the X1)
+gpa_add_logic_page(session_id="3fa8…", device_id="dd2a2fb3-...", name="Sonnenschutz")
+// -> {"page_id": "8746164b-..."}
+
+// 2. See a node type's real ports before using it -- never guess a port name
+gpa_list_logic_node_types()
+// -> [{"type": "LogicModule.Nodes.AndGate", "name": "AND gate", "is_converter": false,
+//      "ports": [{"name": "Output", "kind": "output", "port_type": "BINARY",
+//                 "required": true, "list_prefix": null, "default": null},
+//                {"name": "Input", "kind": "input", "port_type": "BINARY",
+//                 "required": true, "list_prefix": "Input", "default": null},
+//                {"name": "InputCount", "kind": "parameter", "port_type": "INTEGER",
+//                 "required": false, "list_prefix": null, "default": "1"}]}, ...]
+// list_prefix="Input" means this is a numbered port: pass "Input1"/"Input2" (not "Input")
+// in params and to gpa_set_logic_node_param/gpa_connect_logic_nodes.
+
+// 3. Add nodes. params fills initial values by their real on-wire name.
+gpa_add_logic_node(session_id="3fa8…", page_id="8746164b-...",
+                    node_type="LogicModule.Nodes.AndGate", x=0, y=0,
+                    params={"Input1": "True"})
+// -> {"node_id": "ad29a19a-..."}
+gpa_add_logic_node(session_id="3fa8…", page_id="8746164b-...",
+                    node_type="LogicModule.Nodes.NotGate", x=200, y=0)
+// -> {"node_id": "2bb3c453-..."}
+
+// 4. Set a value after creation, or on a slot you didn't fill at add-time
+gpa_set_logic_node_param(session_id="3fa8…", node_id="ad29a19a-...",
+                          port_name="Input2", value="False")
+
+// 5. Wire an output to an input
+gpa_connect_logic_nodes(session_id="3fa8…", page_id="8746164b-...",
+                         from_node="ad29a19a-...", from_port="Output",
+                         to_node="2bb3c453-...", to_port="Input")
+// -> {"connection_id": "..."}
+
+// 6. Bind a DATAPOINT-typed port (e.g. an "Eingang"/"Ausgang" node's "datapoint" port)
+//    to a KnxDataPoint a function's own binding already created:
+gpa_function_datapoints(session_id="3fa8…", channelview_id="f1a2…")   // human GA strings only
+// to get the real KnxDataPoint id, read it from the project directly (the id itself is
+// not part of gpa_function_datapoints' own result -- that tool only shows GA strings).
+gpa_bind_logic_node_datapoint(session_id="3fa8…", node_id="...", port_name="datapoint",
+                               knx_datapoint_id="<a KnxDataPoint id>")
+
+// 7. Inspect what is on a sheet, or remove a node (also drops its connections)
+gpa_list_logic_nodes(session_id="3fa8…", page_id="8746164b-...")
+gpa_remove_logic_node(session_id="3fa8…", node_id="ad29a19a-...")
+
+// 8. Validate like everything else
+gpa_check(session_id="3fa8…")
+```
+
+A required port left unfilled, or an output never wired anywhere, shows up in `gpa_check`
+the same way an unwired node does in a real GPA project — that is GPA's own rule, not a bug
+in this tool. A type mismatch (e.g. an `ANY` output feeding a `BINARY` input) is flagged the
+same way. `gpa_connect_logic_nodes` does not check port type compatibility itself; it only
+wires the connection and marks both ends `IsConnected` — `gpa_check` is what catches a bad
+wire.
+
 ## Common mistakes this server is built to catch
 
 - **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are

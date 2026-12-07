@@ -34,16 +34,23 @@ from typing import Annotated
 from pydantic import Field
 
 from pygira.exceptions import InvalidInputError
+from pygira.gpa.catalog import load_catalog
 from pygira.gpa.check import check_project
 from pygira.gpa.device import export_project, import_project
 from pygira.gpa.generate import (
     SlotBinding,
     add_function,
+    add_logic_node,
+    add_logic_page,
     add_room,
+    bind_logic_node_datapoint,
+    connect_logic_nodes,
     function_datapoints,
     remove_function,
+    remove_logic_node,
     remove_room,
     room_functions,
+    set_logic_node_param,
     update_function,
     update_room,
 )
@@ -70,6 +77,10 @@ server = MCPServer(
         "(gpa_add_room, gpa_update_room, gpa_remove_room) and functions (gpa_add_function, "
         "gpa_update_function, gpa_remove_function - group addresses always as a "
         "'main/middle/sub' string, e.g. '1/1/0', never a hand-computed integer), "
+        "build logic sheets (gpa_add_logic_page, gpa_list_logic_node_types to see a "
+        "type's real ports before using it, gpa_add_logic_node, gpa_set_logic_node_param, "
+        "gpa_bind_logic_node_datapoint, gpa_connect_logic_nodes, gpa_remove_logic_node, "
+        "gpa_list_logic_pages/gpa_list_logic_nodes to inspect what is there), "
         "validate it (gpa_check - mirrors GPA's own 'Prüfung' button), then either save "
         "the result (gpa_save_file) or program it onto the real X1 it came from "
         "(gpa_preview_upload, then gpa_upload_to_x1 with the confirmation_token the "
@@ -378,6 +389,211 @@ def gpa_remove_function(session_id: str, channelview_id: str) -> dict[str, bool]
     session = _sessions.get(session_id)
     remove_function(session.project, channelview_id)
     session.removed_functions.append(channelview_id)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"removed": True}
+
+
+@server.tool()
+def gpa_add_logic_page(
+    session_id: str,
+    device_id: Annotated[str, Field(description="Id of the device the sheet runs on, e.g. the X1")],
+    name: str,
+) -> dict[str, str]:
+    """Add an empty logic sheet for a device. Returns its new page id."""
+    session = _sessions.get(session_id)
+    page_id = add_logic_page(session.project, device_id=device_id, name=name)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"page_id": page_id}
+
+
+@server.tool()
+def gpa_list_logic_pages(session_id: str) -> list[dict[str, object]]:
+    """List every logic sheet: id, name, device id, active flag, node and connection counts."""
+    project = _sessions.get(session_id).project
+    return [
+        {
+            "id": pg.id,
+            "name": pg.name,
+            "device_id": pg.device_id,
+            "is_active": pg.is_active,
+            "node_count": len(pg.nodes),
+            "connection_count": len(pg.connections),
+        }
+        for pg in project.logic_pages()
+    ]
+
+
+@server.tool()
+def gpa_list_logic_nodes(session_id: str, page_id: str) -> list[dict[str, object]]:
+    """List every node on a logic sheet: id, type, name, position, and port summaries."""
+    project = _sessions.get(session_id).project
+    page = next((pg for pg in project.logic_pages() if pg.id == page_id), None)
+    if page is None:
+        msg = f"logic page {page_id} not found"
+        raise InvalidInputError(msg)
+
+    def port_summary(p: object) -> dict[str, object]:
+        return {
+            "name": p.name,  # type: ignore[attr-defined]
+            "value": p.value,  # type: ignore[attr-defined]
+            "is_null": p.is_null,  # type: ignore[attr-defined]
+            "is_connected": p.is_connected,  # type: ignore[attr-defined]
+            "entity_id": p.entity_id,  # type: ignore[attr-defined]
+        }
+
+    return [
+        {
+            "id": n.id,
+            "type": n.type,
+            "name": n.name,
+            "x": n.x,
+            "y": n.y,
+            "inputs": [port_summary(p) for p in n.inputs],
+            "outputs": [port_summary(p) for p in n.outputs],
+        }
+        for n in page.nodes
+    ]
+
+
+@server.tool()
+def gpa_add_logic_node(  # noqa: PLR0913, PLR0917
+    session_id: str,
+    page_id: str,
+    node_type: Annotated[
+        str,
+        Field(
+            description="Catalog type, e.g. 'LogicModule.Nodes.AndGate'. "
+            "See gpa_list_logic_node_types for every known type and its ports."
+        ),
+    ],
+    x: int = 0,
+    y: int = 0,
+    params: Annotated[
+        dict[str, str] | None,
+        Field(
+            description="Initial values for named ports, by on-wire name: a plain port's "
+            "own name ('Active'), or a numbered list slot's full name ('Input1', not the "
+            "catalog's bare 'Input' prefix). A required port with no entry here is left "
+            "empty and gpa_check will flag it until it is set or wired."
+        ),
+    ] = None,
+    list_counts: Annotated[
+        dict[str, int] | None,
+        Field(
+            description="Override how many numbered slots a list port gets (keyed by the "
+            "catalog's list_prefix, e.g. 'Input' on AndGate). Omit to keep the type's "
+            "usual default (2, matching a real And/Or gate)."
+        ),
+    ] = None,
+) -> dict[str, str]:
+    """Add one logic node to a sheet. Returns its new node id."""
+    session = _sessions.get(session_id)
+    node_id = add_logic_node(
+        session.project, page_id, node_type, x=x, y=y, params=params, list_counts=list_counts
+    )
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"node_id": node_id}
+
+
+@server.tool()
+def gpa_list_logic_node_types() -> list[dict[str, object]]:
+    """List every logic node type known to the bundled catalog, with its ports.
+
+    Call before gpa_add_logic_node to see a type's exact port names, kinds (input/
+    parameter/output), required flags and numbered-list sizing -- do not guess a port name.
+    """
+    catalog = load_catalog()
+    return [
+        {
+            "type": spec.type,
+            "name": spec.name,
+            "is_converter": spec.is_converter,
+            "ports": [
+                {
+                    "name": p.name,
+                    "kind": p.kind,
+                    "port_type": p.port_type,
+                    "required": p.required,
+                    "list_prefix": p.list_prefix,
+                    "default": p.default,
+                }
+                for p in spec.ports
+            ],
+        }
+        for spec in catalog.nodes
+    ]
+
+
+@server.tool()
+def gpa_set_logic_node_param(
+    session_id: str, node_id: str, port_name: str, value: str
+) -> dict[str, bool]:
+    """Set a logic node's plain (non-datapoint) parameter or input port to a value.
+
+    ``port_name`` is the on-wire name: a numbered list slot's own name ('Input1'), not the
+    catalog's bare list prefix. Use gpa_bind_logic_node_datapoint for a DATAPOINT port
+    instead (e.g. 'Eingang'/'Ausgang' nodes' 'datapoint' port).
+    """
+    session = _sessions.get(session_id)
+    set_logic_node_param(session.project, node_id, port_name, value)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"updated": True}
+
+
+@server.tool()
+def gpa_bind_logic_node_datapoint(
+    session_id: str,
+    node_id: str,
+    port_name: str,
+    knx_datapoint_id: Annotated[
+        str,
+        Field(
+            description="Id of an existing KnxDataPoint entity, e.g. one gpa_function_datapoints "
+            "returned for a function already bound to a group address"
+        ),
+    ],
+) -> dict[str, bool]:
+    """Bind a logic node's DATAPOINT port to an existing KnxDataPoint.
+
+    Targets e.g. 'Eingang'/'Ausgang's 'datapoint' port. Does not create a new
+    KnxDataPoint -- bind one a function's own binding already created (see
+    gpa_function_datapoints).
+    """
+    session = _sessions.get(session_id)
+    bind_logic_node_datapoint(session.project, node_id, port_name, knx_datapoint_id)
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"bound": True}
+
+
+@server.tool()
+def gpa_connect_logic_nodes(  # noqa: PLR0913, PLR0917
+    session_id: str,
+    page_id: str,
+    from_node: str,
+    from_port: str,
+    to_node: str,
+    to_port: str,
+) -> dict[str, str]:
+    """Wire one node's output port to another node's input port on the same sheet.
+
+    Does not check port type compatibility itself; call gpa_check afterwards to see a
+    mismatch (e.g. an ANY output feeding a BINARY input) the same way GPA's own project
+    check would flag it.
+    """
+    session = _sessions.get(session_id)
+    conn_id = connect_logic_nodes(
+        session.project, page_id, from_node=from_node, from_port=from_port,
+        to_node=to_node, to_port=to_port,
+    )
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return {"connection_id": conn_id}
+
+
+@server.tool()
+def gpa_remove_logic_node(session_id: str, node_id: str) -> dict[str, bool]:
+    """Remove a logic node and every connection touching one of its ports."""
+    session = _sessions.get(session_id)
+    remove_logic_node(session.project, node_id)
     _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
     return {"removed": True}
 

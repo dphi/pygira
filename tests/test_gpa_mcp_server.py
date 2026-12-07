@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from pygira.exceptions import InvalidInputError
+from pygira.gpa.generate import function_datapoints
 from pygira.gpa_mcp import server
 from tests import _httpmock as respx
 from tests._httpmock import Response
@@ -328,3 +329,101 @@ def test_upload_missing_password_env_var_raises(gpa_path: str) -> None:
             password_env_var="PYGIRA_DOES_NOT_EXIST_VAR",
             confirmation_token=preview["confirmation_token"],
         )
+
+
+def test_add_logic_page_and_list(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_logic_page(session_id, device_id="d1", name="Neues Blatt")
+    page_id = added["page_id"]
+
+    pages = server.gpa_list_logic_pages(session_id)
+    (page,) = [p for p in pages if p["id"] == page_id]
+    assert page["name"] == "Neues Blatt"
+    assert page["device_id"] == "d1"
+    assert page["node_count"] == 0
+
+
+def test_list_logic_node_types_has_a_known_type_with_ports(gpa_path: str) -> None:
+    types = server.gpa_list_logic_node_types()
+    (and_gate,) = [t for t in types if t["type"] == "LogicModule.Nodes.AndGate"]
+    port_names = {p["name"] for p in and_gate["ports"]}
+    assert "Input" in port_names
+    assert "Output" in port_names
+
+
+def test_add_logic_node_then_set_param_then_connect(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    page_id = server.gpa_add_logic_page(session_id, device_id="d1", name="Blatt")["page_id"]
+
+    n1 = server.gpa_add_logic_node(
+        session_id, page_id, "LogicModule.Nodes.AndGate", params={"Input1": "True"}
+    )["node_id"]
+    n2 = server.gpa_add_logic_node(session_id, page_id, "LogicModule.Nodes.NotGate")["node_id"]
+
+    server.gpa_set_logic_node_param(session_id, n1, "Input2", "False")
+    conn = server.gpa_connect_logic_nodes(
+        session_id, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Input"
+    )
+    assert conn["connection_id"]
+
+    nodes = server.gpa_list_logic_nodes(session_id, page_id)
+    and_node = next(n for n in nodes if n["id"] == n1)
+    inputs_by_name = {p["name"]: p for p in and_node["inputs"]}
+    assert inputs_by_name["Input1"]["value"] == "True"
+    assert inputs_by_name["Input2"]["value"] == "False"
+    output = next(p for p in and_node["outputs"] if p["name"] == "Output")
+    assert output["is_connected"] is True
+
+
+def test_bind_logic_node_datapoint_uses_a_functions_own_datapoint(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    added = server.gpa_add_function(
+        session_id,
+        channel_type_urn="de.gira.schema.channels.Switch",
+        name="Testlicht",
+        room_id="room1",
+        trade_id="trade1",
+        bindings=[{"slot_name": "OnOff", "read_write_ga": "1/1/0", "dpt_knx": "1.001 DPT_Switch"}],
+    )
+    cv_id = added["channelview_id"]
+    (dp,) = server.gpa_function_datapoints(session_id, cv_id)
+
+    # Find the real KnxDataPoint id from the underlying project (the MCP layer's own
+    # gpa_function_datapoints result does not expose it, only the human GA strings).
+    project = server._sessions.get(session_id).project
+    (kdp,) = function_datapoints(project, cv_id)
+
+    page_id = server.gpa_add_logic_page(session_id, device_id="d1", name="Bind Test")["page_id"]
+    node_id = server.gpa_add_logic_node(
+        session_id, page_id, "LogicModule.Nodes.DatapointAction"
+    )["node_id"]
+    bound = server.gpa_bind_logic_node_datapoint(session_id, node_id, "datapoint", kdp.id)
+    assert bound["bound"] is True
+
+    nodes = server.gpa_list_logic_nodes(session_id, page_id)
+    (node,) = [n for n in nodes if n["id"] == node_id]
+    port = next(p for p in node["inputs"] if p["name"] == "datapoint")
+    assert port["entity_id"] == kdp.id
+    assert dp["write_ga"] == "1/1/0"  # sanity: the GA string form the MCP layer does expose
+
+
+def test_remove_logic_node_drops_it_and_its_connections(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    page_id = server.gpa_add_logic_page(session_id, device_id="d1", name="Blatt")["page_id"]
+    n1 = server.gpa_add_logic_node(session_id, page_id, "LogicModule.Nodes.AndGate")["node_id"]
+    n2 = server.gpa_add_logic_node(session_id, page_id, "LogicModule.Nodes.NotGate")["node_id"]
+    server.gpa_connect_logic_nodes(
+        session_id, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Input"
+    )
+    removed = server.gpa_remove_logic_node(session_id, n2)
+    assert removed["removed"] is True
+
+    nodes = server.gpa_list_logic_nodes(session_id, page_id)
+    assert [n["id"] for n in nodes] == [n1]
+
+
+def test_add_logic_node_unknown_type_raises(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    page_id = server.gpa_add_logic_page(session_id, device_id="d1", name="Blatt")["page_id"]
+    with pytest.raises(ValueError, match="not in the bundled catalog"):
+        server.gpa_add_logic_node(session_id, page_id, "Not.A.Real.Type")
