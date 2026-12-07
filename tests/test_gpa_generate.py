@@ -1,10 +1,20 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
+import pytest
 from lxml import etree
 
 from pygira.gpa import GpaProject, check_project
-from pygira.gpa.generate import SlotBinding, add_function, add_room, remove_function
+from pygira.gpa.generate import (
+    SlotBinding,
+    add_function,
+    add_room,
+    remove_function,
+    remove_room,
+    room_functions,
+    update_function,
+    update_room,
+)
 from pygira.gpa.templates import BLIND_WITH_POS, SWITCH
 from tests.test_gpa_reader import _build
 
@@ -414,3 +424,146 @@ def test_knx_datapoint_sets_default_value_init_for_read_from_bus() -> None:
     )
     assert up_down.get("DefaultValueInit") == "readonstart"
     assert step.get("DefaultValueInit") == "none"
+
+
+def test_update_function_renames_without_changing_id() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Altname",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    update_function(q, cv_id, SWITCH, name="Neuname")
+    r = GpaProject(q.to_bytes())
+    cv = r.by_id(cv_id)
+    assert cv is not None
+    assert cv.name == "Neuname"
+    # device/timer/room/trade links untouched
+    assert len(r.assocs_of(cv_id, "cv2pdc")) == 1
+    assert len(r.assocs_of(cv_id, "cv2ftc")) == 1
+    assert len(r.assocs_of(cv_id, "l2cv")) == 1
+    assert len(r.assocs_of(cv_id, "tr2cv")) == 1
+
+
+def test_update_function_replaces_all_bindings() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    new_write_ga = 2049
+    new_status_ga = 2305
+    update_function(
+        q,
+        cv_id,
+        SWITCH,
+        bindings=[SlotBinding("OnOff", new_write_ga, "1.001 DPT_Switch", status_ga=new_status_ga)],
+    )
+    r = GpaProject(q.to_bytes())
+    (dp,) = [d for d in r.knx_datapoints() if d.name == "Testlicht OnOff"]
+    assert dp.write_ga == new_write_ga
+    assert dp.read_ga == new_status_ga
+    # exactly one knxdatapoint for this function -- the old one was removed, not duplicated
+    assert len([d for d in r.knx_datapoints() if "Testlicht" in d.name]) == 1
+
+
+def test_update_function_name_also_renames_new_datapoints() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Altname",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    update_function(
+        q,
+        cv_id,
+        SWITCH,
+        name="Neuname",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+    )
+    r = GpaProject(q.to_bytes())
+    assert any(d.name == "Neuname OnOff" for d in r.knx_datapoints())
+
+
+def test_update_function_unknown_id_raises() -> None:
+    p = GpaProject(_build())
+    with pytest.raises(ValueError, match="not found"):
+        update_function(p, "does-not-exist", SWITCH, name="X")
+
+
+def test_update_room_renames_and_changes_icon() -> None:
+    p = GpaProject(_build())
+    update_room(p, "room1", name="Neuer Name", icon_id="99")
+    q = GpaProject(p.to_bytes())
+    room = q.by_id("room1")
+    assert room is not None
+    assert room.name == "Neuer Name"
+    assert room.get("IconId") == "99"
+
+
+def test_room_functions_lists_functions_filed_under_a_room() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    assert room_functions(q, "room1") == [cv_id]
+
+
+def test_remove_room_refuses_when_not_empty() -> None:
+    p = GpaProject(_build())
+    add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    with pytest.raises(ValueError, match="force=True"):
+        remove_room(q, "room1")
+
+
+def test_remove_room_force_removes_its_functions_too() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    remove_room(q, "room1", force=True)
+    r = GpaProject(q.to_bytes())
+    assert r.by_id("room1") is None
+    assert r.by_id(cv_id) is None
+
+
+def test_remove_room_empty_room_succeeds_without_force() -> None:
+    p = GpaProject(_build())
+    new_room_id = add_room(p, parent_id="loc1", name="Leeres Zimmer")
+    q = GpaProject(p.to_bytes())
+    remove_room(q, new_room_id)
+    r = GpaProject(q.to_bytes())
+    assert r.by_id(new_room_id) is None

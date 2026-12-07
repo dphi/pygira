@@ -439,6 +439,152 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
     return cv_id
 
 
+def update_function(  # noqa: C901, PLR0912, PLR0915
+    project: GpaProject,
+    channelview_id: str,
+    template: ChannelTemplate,
+    *,
+    name: str | None = None,
+    bindings: list[SlotBinding] | None = None,
+) -> None:
+    """Rename a function and/or replace its slot bindings, keeping its id and placement.
+
+    ``name=None`` leaves the existing name; ``bindings=None`` leaves the existing bindings
+    untouched. Passing ``bindings`` replaces ALL of them -- it is not a partial patch of one
+    slot, matching how ``add_function`` itself takes a full binding list. Internally this
+    removes every existing ``DataPointView``/``KnxDataPoint``/``cv2kd`` for the channelview
+    (the same entities ``remove_function`` would delete, minus the channelview itself and its
+    ``cv2pdc``/``cv2ftc``/``l2cv``/``tr2cv`` associations, which are left alone so the
+    function's id, device link, timer slot and room/trade placement never change) and
+    rebuilds them the same way ``add_function`` does. ``template`` must be the function's own
+    channel type template (the same one it was created with); this is not a conversion
+    between channel types.
+    """
+    cv = project.by_id(channelview_id)
+    if cv is None:
+        msg = f"channelview {channelview_id} not found"
+        raise ValueError(msg)
+    cv_path = cv.path.removesuffix(".xml")
+
+    if name is not None:
+        project.set_field(cv.path, "EntityName", name)
+
+    if bindings is None:
+        return
+
+    dpv_ids = {
+        e.id
+        for e in project.entities.values()
+        if e.kind == "datapointviews" and e.parent_path == cv_path
+    }
+    kdp_ids: set[str] = set()
+    for assoc in list(project.assocs):
+        if assoc.type != "cv2kd":
+            continue
+        ends = {end.category: end.id for end in assoc.ends}
+        if ends.get("datapointview") in dpv_ids:
+            kdp_ids.add(ends["knxdatapoint"])
+            project.remove_member(assoc.path)
+    for dpv_id in dpv_ids:
+        dpv = project.by_id(dpv_id)
+        if dpv is not None:
+            project.remove_member(dpv.path)
+    for kdp_id in kdp_ids:
+        kdp = project.by_id(kdp_id)
+        if kdp is not None:
+            project.remove_member(kdp.path)
+
+    ga_channel = _knx_ga_channel(project)
+    ga_channel_path = ga_channel.path.removesuffix(".xml")
+    device_id = _device_id_of(ga_channel.path)
+    function_name = name if name is not None else (cv.name or "")
+
+    for index, binding in enumerate(bindings):
+        slot = template.slot(binding.slot_name)
+        if slot is None:
+            msg = f"{template.channel_type_urn} has no slot named {binding.slot_name!r}"
+            raise ValueError(msg)
+        dp_id = _new_id()
+        dp_path = f"{cv_path}/datapointviews/${dp_id}"
+        has_ga = binding.read_write_ga is not None
+        kdp_id = _new_id()
+        kdp_logical_name = f"{function_name.replace(' ', '')}{slot.name.replace('-', '')}"
+        data_point_urn = (
+            _gds_datapoint_urn(project, device_id, ga_channel.name, kdp_logical_name)
+            if has_ga
+            else ""
+        )
+        project.set_member(
+            f"{dp_path}.xml",
+            _entity_xml(
+                "DataPointView",
+                dp_id,
+                slot.name,
+                {
+                    "LogicalName": slot.name,
+                    "DataPointTypeUrn": slot.datapoint_type_urn,
+                    "DataPointUrn": data_point_urn,
+                    "Index": str(index),
+                },
+            ),
+        )
+        if not has_ga:
+            continue
+        value_types = VALUE_TYPE_URNS.get(slot.datapoint_type_urn)
+        if value_types is None:
+            msg = (
+                f"no ValueTypeUrn mapping for {slot.datapoint_type_urn}; add it to VALUE_TYPE_URNS"
+            )
+            raise ValueError(msg)
+        value_type_urn, value_subtype_urn = value_types
+        kdp_path = f"{ga_channel_path}/knxdatapoints/${kdp_id}"
+        ga = binding.read_write_ga
+        dpt_string = binding.dpt_knx
+        dpt_code = dpt_string.split(" ", 1)[0] if dpt_string else ""
+        project.set_member(
+            f"{kdp_path}.xml",
+            _entity_xml(
+                "KnxDataPoint",
+                kdp_id,
+                f"{function_name} {slot.name}",
+                {
+                    "LogicalName": kdp_logical_name,
+                    "Enabled": "true",
+                    "Visible": "true",
+                    "ValueTypeUrn": value_type_urn,
+                    "ValueSubTypeUrn": value_subtype_urn,
+                    "DataPointTypeUrn": slot.datapoint_type_urn,
+                    "ReadOperation": "false" if binding.write_only else "true",
+                    "WriteOperation": "true",
+                    "EventOperation": "false" if binding.write_only else "true",
+                    "ReadGroupAddress": (
+                        ""
+                        if binding.write_only
+                        else str(binding.status_ga if binding.status_ga is not None else ga)
+                    ),
+                    "WriteGroupAddress": str(ga),
+                    "DataTypeKnx": dpt_code,
+                    "DataTypeKnxString": dpt_string,
+                    "SaveValue": "false",
+                    "DefaultValueInit": "none" if binding.write_only else "readonstart",
+                    "PermitReadFromBus": "false" if binding.write_only else "true",
+                },
+            ),
+        )
+        assoc_id = _new_id()
+        assoc_path = f"{kdp_path}/datapointviews/${assoc_id}"
+        project.set_member(
+            f"{assoc_path}.assoc",
+            _assoc_xml(
+                assoc_path,
+                assoc_id,
+                "cv2kd",
+                (f"{kdp_path}", "knxdatapoint", kdp_id),
+                (f"{dp_path}", "datapointview", dp_id),
+            ),
+        )
+
+
 def add_room(
     project: GpaProject, *, parent_id: str, name: str, icon_id: str = "24", subtype: str = "Room"
 ) -> str:
@@ -486,6 +632,79 @@ def add_room(
         ),
     )
     return room_id
+
+
+def update_room(
+    project: GpaProject,
+    room_id: str,
+    *,
+    name: str | None = None,
+    icon_id: str | None = None,
+) -> None:
+    """Rename a room/floor and/or change its icon. Does not move it to a new parent.
+
+    Re-parenting is deliberately not offered: a room's children (functions filed under it
+    via ``l2cv``, and any sub-room nested under it by ZIP path) do not move with a bare field
+    edit the way GPA's own UI would relocate them, so doing this correctly needs its own,
+    separately verified implementation rather than a half-working shortcut here.
+    """
+    room = project.by_id(room_id)
+    if room is None:
+        msg = f"typedelement {room_id} not found"
+        raise ValueError(msg)
+    if name is not None:
+        project.set_field(room.path, "EntityName", name)
+    if icon_id is not None:
+        project.set_field(room.path, "IconId", icon_id)
+
+
+def room_functions(project: GpaProject, room_id: str) -> list[str]:
+    """Return the channelview ids of every function filed under this room via ``l2cv``.
+
+    Like every lookup in this module, this only sees associations already parsed from the
+    ZIP (``project.assocs``), not ones a pending ``add_function`` call on the same object
+    just buffered via ``set_member``. Re-open the project
+    (``GpaProject(project.to_bytes())``) after adding a function before calling this (or
+    ``remove_room``) to see it.
+    """
+    room = project.by_id(room_id)
+    if room is None:
+        msg = f"typedelement {room_id} not found"
+        raise ValueError(msg)
+    results: list[str] = []
+    for assoc in project.assocs_of(room_id, "l2cv"):
+        results.extend(end.id for end in assoc.ends if end.category == "channelview")
+    return results
+
+
+def remove_room(project: GpaProject, room_id: str, *, force: bool = False) -> None:
+    """Remove a room/floor typedelement. Refuses if it still has functions, unless forced.
+
+    A non-empty room is refused by default (``force=False``) rather than silently taking its
+    functions down with it -- the same "additive/explicit only" stance as
+    ``remove_function``: nothing this module deletes is ever a side effect of deleting
+    something else, unless the caller explicitly asks for that with ``force=True``, which
+    removes every function in the room first (via ``remove_function``) and then the room
+    itself. A sub-room nested under this one (by ZIP path, not an association) is NOT
+    checked or removed by either mode; remove it separately first.
+
+    Same re-open requirement as ``room_functions``: a function added to this room earlier in
+    the same, not-yet-reopened ``project`` object is invisible to the emptiness check here.
+    """
+    room = project.by_id(room_id)
+    if room is None:
+        msg = f"typedelement {room_id} not found"
+        raise ValueError(msg)
+    function_ids = room_functions(project, room_id)
+    if function_ids and not force:
+        msg = (
+            f"room {room_id} still has {len(function_ids)} function(s) "
+            f"({', '.join(function_ids)}); pass force=True to remove them too"
+        )
+        raise ValueError(msg)
+    for cv_id in function_ids:
+        remove_function(project, cv_id)
+    project.remove_member(room.path)
 
 
 def function_datapoints(project: GpaProject, channelview_id: str) -> list[Entity]:
@@ -582,4 +801,14 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
     project.remove_member(cv.path)
 
 
-__all__ = ["SlotBinding", "add_function", "add_room", "function_datapoints", "remove_function"]
+__all__ = [
+    "SlotBinding",
+    "add_function",
+    "add_room",
+    "function_datapoints",
+    "remove_function",
+    "remove_room",
+    "room_functions",
+    "update_function",
+    "update_room",
+]
