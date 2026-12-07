@@ -44,6 +44,7 @@ from pygira.gpa.generate import (
     add_logic_page,
     add_room,
     bind_logic_node_datapoint,
+    build_logic_sheet,
     connect_logic_nodes,
     function_datapoints,
     remove_function,
@@ -77,8 +78,10 @@ server = MCPServer(
         "(gpa_add_room, gpa_update_room, gpa_remove_room) and functions (gpa_add_function, "
         "gpa_update_function, gpa_remove_function - group addresses always as a "
         "'main/middle/sub' string, e.g. '1/1/0', never a hand-computed integer), "
-        "build logic sheets (gpa_add_logic_page, gpa_list_logic_node_types to see a "
-        "type's real ports before using it, gpa_add_logic_node, gpa_set_logic_node_param, "
+        "build logic sheets in one call with gpa_build_logic_sheet (describe every node "
+        "and wire by short caller-chosen keys, auto-placed unless you give x/y) or "
+        "step by step (gpa_add_logic_page, gpa_list_logic_node_types to see a type's real "
+        "ports before using it, gpa_add_logic_node, gpa_set_logic_node_param, "
         "gpa_bind_logic_node_datapoint, gpa_connect_logic_nodes, gpa_remove_logic_node, "
         "gpa_list_logic_pages/gpa_list_logic_nodes to inspect what is there), "
         "validate it (gpa_check - mirrors GPA's own 'Prüfung' button), then either save "
@@ -391,6 +394,68 @@ def gpa_remove_function(session_id: str, channelview_id: str) -> dict[str, bool]
     session.removed_functions.append(channelview_id)
     _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
     return {"removed": True}
+
+
+_LOGIC_NODE_SPEC_DESCRIPTION = (
+    "Keyed by a short caller-chosen name (not a GPA id), e.g. {'and1': {...}, 'not1': "
+    "{...}}. Each value: {'type': str (required, e.g. 'LogicModule.Nodes.AndGate'; see "
+    "gpa_list_logic_node_types for every known type and its real port names), "
+    "'params': dict[str, str] (optional, by on-wire port name, e.g. {'Input1': 'True'} -- "
+    "a numbered list port's full name, not the catalog's bare prefix), "
+    "'x': int, 'y': int (optional, overrides auto_layout's placement for this node only), "
+    "'list_counts': dict[str, int] (optional, overrides how many numbered slots a list "
+    "port gets, keyed by the catalog's list_prefix)}."
+)
+_LOGIC_CONNECTION_SPEC_DESCRIPTION = (
+    "One entry per wire: {'from': str, 'from_port': str, 'to': str, 'to_port': str}, "
+    "where 'from'/'to' are the SAME caller-chosen keys used in 'nodes', not GPA ids."
+)
+
+
+@server.tool()
+def gpa_build_logic_sheet(  # noqa: PLR0913, PLR0917
+    session_id: str,
+    device_id: Annotated[str, Field(description="Id of the device the sheet runs on, e.g. the X1")],
+    name: str,
+    nodes: Annotated[dict[str, dict[str, object]], Field(description=_LOGIC_NODE_SPEC_DESCRIPTION)],
+    connections: Annotated[
+        list[dict[str, object]] | None, Field(description=_LOGIC_CONNECTION_SPEC_DESCRIPTION)
+    ] = None,
+    auto_layout: Annotated[
+        bool,
+        Field(
+            description="Place nodes left-to-right by dependency depth within this same "
+            "batch, top-to-bottom within a column, so a sheet with many nodes is not "
+            "stacked unreadably at (0, 0). Set false and give every node its own 'x'/'y' "
+            "to place them yourself. An explicit 'x'/'y' on a node always wins regardless."
+        ),
+    ] = True,
+) -> dict[str, object]:
+    """Build a whole logic sheet in one call: a page, every node, and every wire.
+
+    The one-call alternative to gpa_add_logic_page + repeated gpa_add_logic_node/
+    gpa_connect_logic_nodes: describe every node and wire up front, keyed by short names
+    you choose, and this tool resolves them to real GPA ids itself -- no need to thread an
+    id returned from one call into the next. Does not validate the result; call gpa_check
+    afterwards, same as every other edit here. A required port left unfilled, an output
+    never wired, or an incompatible port-type pairing shows up there, not as an error from
+    this tool.
+
+    Returns {"page_id": str, "node_ids": {key: id}, "connection_ids": [id, ...]} -- use
+    node_ids to look up a specific node afterwards (e.g. with gpa_bind_logic_node_datapoint
+    for a DATAPOINT port this call's own 'params' cannot set).
+    """
+    session = _sessions.get(session_id)
+    result = build_logic_sheet(
+        session.project,
+        device_id=device_id,
+        name=name,
+        nodes=nodes,
+        connections=connections,
+        auto_layout=auto_layout,
+    )
+    _sessions.replace_project(session_id, GpaProject(session.project.to_bytes()))
+    return result
 
 
 @server.tool()

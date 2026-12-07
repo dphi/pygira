@@ -12,6 +12,7 @@ from pygira.gpa.generate import (
     add_logic_page,
     add_room,
     bind_logic_node_datapoint,
+    build_logic_sheet,
     connect_logic_nodes,
     function_datapoints,
     remove_function,
@@ -755,3 +756,82 @@ def test_new_logic_sheet_has_no_findings_beyond_the_unwired_required_ports() -> 
     node_findings = [f for f in findings if f.node and f.page == "Blatt12"]
     rules = {f.rule for f in node_findings}
     assert rules <= {"logic.port-null", "logic.port-unconnected"}
+
+
+def test_build_logic_sheet_in_one_call_without_reopen() -> None:
+    p = GpaProject(_build())
+    result = build_logic_sheet(
+        p,
+        device_id="d1",
+        name="Deklarativ",
+        nodes={
+            "and1": {"type": "LogicModule.Nodes.AndGate", "params": {"Input1": "True"}},
+            "not1": {"type": "LogicModule.Nodes.NotGate"},
+        },
+        connections=[
+            {"from": "and1", "from_port": "Output", "to": "not1", "to_port": "Input"},
+        ],
+    )
+    assert set(result["node_ids"]) == {"and1", "not1"}
+    assert len(result["connection_ids"]) == 1
+
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Deklarativ"]
+    assert {n.id for n in page.nodes} == set(result["node_ids"].values())
+    (conn,) = page.connections
+    assert conn.from_node == result["node_ids"]["and1"]
+    assert conn.to_node == result["node_ids"]["not1"]
+    and_node = next(n for n in page.nodes if n.id == result["node_ids"]["and1"])
+    input1 = next(p_ for p_ in and_node.inputs if p_.name == "Input1")
+    assert input1.value == "True"
+
+
+def test_build_logic_sheet_auto_layout_separates_dependent_columns() -> None:
+    p = GpaProject(_build())
+    result = build_logic_sheet(
+        p,
+        device_id="d1",
+        name="Layout",
+        nodes={
+            "gen": {"type": "LogicModule.Nodes.ValueGenerator"},
+            "not1": {"type": "LogicModule.Nodes.NotGate"},
+            "not2": {"type": "LogicModule.Nodes.NotGate"},
+        },
+        connections=[
+            {"from": "gen", "from_port": "Output", "to": "not1", "to_port": "Input"},
+            {"from": "not1", "from_port": "Output", "to": "not2", "to_port": "Input"},
+        ],
+    )
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Layout"]
+    by_key = {k: next(n for n in page.nodes if n.id == v) for k, v in result["node_ids"].items()}
+    # gen has no incoming wire in this batch -> column 0; not1 depends on gen -> column 1;
+    # not2 depends on not1 -> column 2. Each column strictly to the right of the last.
+    assert by_key["gen"].x < by_key["not1"].x < by_key["not2"].x
+
+
+def test_build_logic_sheet_explicit_xy_overrides_auto_layout() -> None:
+    p = GpaProject(_build())
+    result = build_logic_sheet(
+        p,
+        device_id="d1",
+        name="Explicit XY",
+        nodes={"n1": {"type": "LogicModule.Nodes.NotGate", "x": 999, "y": 111}},
+    )
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Explicit XY"]
+    (node,) = page.nodes
+    assert node.id == result["node_ids"]["n1"]
+    assert (node.x, node.y) == (999, 111)
+
+
+def test_build_logic_sheet_rejects_connection_to_unknown_key() -> None:
+    p = GpaProject(_build())
+    with pytest.raises(ValueError, match="unknown node key"):
+        build_logic_sheet(
+            p,
+            device_id="d1",
+            name="Bad Ref",
+            nodes={"n1": {"type": "LogicModule.Nodes.NotGate"}},
+            connections=[{"from": "n1", "from_port": "Output", "to": "missing", "to_port": "Input"}],
+        )

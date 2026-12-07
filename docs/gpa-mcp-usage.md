@@ -265,10 +265,41 @@ gpa_remove_room(session_id="3fa8…", room_id="9ce7efd9-...", force=true)
 only its name and/or bindings do. `gpa_update_room` never moves a room to a new parent; a
 room's children do not follow a bare field edit, so re-parenting is not offered here.
 
-## Building a logic sheet
+## Building a logic sheet in one call
 
-A logic sheet is a page of wired nodes (gates, timers, converters, datapoint I/O). The
-three-step shape: add a page, add nodes onto it, wire them together.
+For more than a couple of nodes, `gpa_build_logic_sheet` beats threading ids through
+several individual calls: describe every node and wire by a short key you choose, and it
+resolves them to real GPA ids itself.
+
+```jsonc
+gpa_build_logic_sheet(
+  session_id="3fa8…", device_id="dd2a2fb3-...", name="Sonnenschutz",
+  nodes={
+    "and1": {"type": "LogicModule.Nodes.AndGate", "params": {"Input1": "True"}},
+    "not1": {"type": "LogicModule.Nodes.NotGate"}
+    // omit "x"/"y" to let auto_layout place them; set either to pin that node yourself
+  },
+  connections=[
+    {"from": "and1", "from_port": "Output", "to": "not1", "to_port": "Input"}
+  ]
+)
+// -> {"page_id": "...", "node_ids": {"and1": "<uuid>", "not1": "<uuid>"},
+//     "connection_ids": ["<uuid>"]}
+```
+
+`auto_layout` (default true) places nodes left-to-right by how many wires separate them
+from a node with no incoming connection in this same batch — not GPA's own layout
+algorithm, just enough spacing that a sheet with many nodes is not stacked unreadably at
+(0, 0). A node's own `"x"`/`"y"` always wins over the auto-placed position, whether or not
+`auto_layout` is on. Use the returned `node_ids` to look up a specific node afterwards, e.g.
+with `gpa_bind_logic_node_datapoint` for a DATAPOINT port this call's own `params` cannot
+set (a `DATAPOINT` port needs a real KnxDataPoint id, not a plain string value).
+
+## Building a logic sheet step by step
+
+The lower-level tools behind `gpa_build_logic_sheet`, useful when you want to inspect or
+react between each step rather than describing the whole sheet up front. The three-step
+shape: add a page, add nodes onto it, wire them together.
 
 ```jsonc
 // 1. Create an empty sheet for a device (usually the X1)

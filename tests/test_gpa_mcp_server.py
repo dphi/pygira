@@ -427,3 +427,74 @@ def test_add_logic_node_unknown_type_raises(gpa_path: str) -> None:
     page_id = server.gpa_add_logic_page(session_id, device_id="d1", name="Blatt")["page_id"]
     with pytest.raises(ValueError, match="not in the bundled catalog"):
         server.gpa_add_logic_node(session_id, page_id, "Not.A.Real.Type")
+
+
+def test_build_logic_sheet_in_one_call(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    result = server.gpa_build_logic_sheet(
+        session_id,
+        device_id="d1",
+        name="Deklarativ",
+        nodes={
+            "and1": {"type": "LogicModule.Nodes.AndGate", "params": {"Input1": "True"}},
+            "not1": {"type": "LogicModule.Nodes.NotGate"},
+        },
+        connections=[{"from": "and1", "from_port": "Output", "to": "not1", "to_port": "Input"}],
+    )
+    assert set(result["node_ids"]) == {"and1", "not1"}
+    assert len(result["connection_ids"]) == 1
+
+    pages = server.gpa_list_logic_pages(session_id)
+    (page,) = [p for p in pages if p["name"] == "Deklarativ"]
+    expected_node_count = 2
+    assert page["node_count"] == expected_node_count
+    assert page["connection_count"] == 1
+
+    nodes = server.gpa_list_logic_nodes(session_id, result["page_id"])
+    and_node = next(n for n in nodes if n["id"] == result["node_ids"]["and1"])
+    assert next(p for p in and_node["inputs"] if p["name"] == "Input1")["value"] == "True"
+
+
+def test_build_logic_sheet_auto_layout_spaces_dependent_nodes(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    result = server.gpa_build_logic_sheet(
+        session_id,
+        device_id="d1",
+        name="Layout",
+        nodes={
+            "gen": {"type": "LogicModule.Nodes.ValueGenerator"},
+            "not1": {"type": "LogicModule.Nodes.NotGate"},
+        },
+        connections=[{"from": "gen", "from_port": "Output", "to": "not1", "to_port": "Input"}],
+    )
+    nodes = server.gpa_list_logic_nodes(session_id, result["page_id"])
+    gen_node = next(n for n in nodes if n["id"] == result["node_ids"]["gen"])
+    not_node = next(n for n in nodes if n["id"] == result["node_ids"]["not1"])
+    assert gen_node["x"] < not_node["x"]
+
+
+def test_build_logic_sheet_explicit_xy_wins_over_auto_layout(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    result = server.gpa_build_logic_sheet(
+        session_id,
+        device_id="d1",
+        name="Explicit",
+        nodes={"n1": {"type": "LogicModule.Nodes.NotGate", "x": 42, "y": 99}},
+    )
+    nodes = server.gpa_list_logic_nodes(session_id, result["page_id"])
+    (node,) = nodes
+    assert (node["x"], node["y"]) == (42, 99)
+
+
+def test_build_logic_sheet_rejects_unknown_connection_key(gpa_path: str) -> None:
+    session_id = server.gpa_open_file(gpa_path)["session_id"]
+    with pytest.raises(ValueError, match="unknown node key"):
+        server.gpa_build_logic_sheet(
+            session_id,
+            device_id="d1",
+            name="Bad",
+            nodes={"n1": {"type": "LogicModule.Nodes.NotGate"}},
+            connections=[
+                {"from": "n1", "from_port": "Output", "to": "missing", "to_port": "Input"}
+            ],
+        )

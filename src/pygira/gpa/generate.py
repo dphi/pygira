@@ -835,6 +835,21 @@ def _logic_folder(project: GpaProject) -> Entity:
     return folder
 
 
+def _set_member_and_index(project: GpaProject, path: str, data: bytes) -> Entity:
+    """``set_member`` plus an immediate in-memory parse.
+
+    Makes the new entity visible to ``project.by_id``/``project.entities`` within the same
+    call -- without this, every other write function in this module requires the caller to
+    re-open the project (``GpaProject(project.to_bytes())``) before referencing an id it
+    just created, which ``build_logic_sheet`` cannot ask of its own internal, single-call
+    node-by-node loop.
+    """
+    project.set_member(path, data)
+    entity = project._entity(path, etree.fromstring(data))  # noqa: SLF001 - same package, no public API for this
+    project.entities[path] = entity
+    return entity
+
+
 def add_logic_page(project: GpaProject, *, device_id: str, name: str) -> str:
     """Add an empty logic sheet for ``device_id`` (e.g. the X1) and return its entity id.
 
@@ -846,7 +861,8 @@ def add_logic_page(project: GpaProject, *, device_id: str, name: str) -> str:
     folder = _logic_folder(project)
     page_id = _new_id()
     page_path = f"{folder.path.removesuffix('.xml')}/logicpages/${page_id}"
-    project.set_member(
+    _set_member_and_index(
+        project,
         f"{page_path}.xml",
         _entity_xml(
             "Logicpage",
@@ -1009,12 +1025,16 @@ def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node;
         '<?xml version="1.0" encoding="utf-8"?>'
         f'<conf:LogicNode xmlns:conf="{NS}">{body}</conf:LogicNode>'
     )
-    project.set_member(f"{node_path}.xml", xml.encode("utf-8"))
+    _set_member_and_index(project, f"{node_path}.xml", xml.encode("utf-8"))
     return node_id
 
 
 def _save_node(project: GpaProject, node: Entity) -> None:
-    """Write a logic node entity back after an in-place XML edit."""
+    """Write a logic node entity back after an in-place XML edit.
+
+    The edit mutates ``node.element`` directly, so the existing ``Entity`` already in
+    ``project.entities`` already reflects it; this only needs to persist the bytes.
+    """
     project.set_member(
         node.path, etree.tostring(node.element, xml_declaration=True, encoding="utf-8")
     )
@@ -1182,8 +1202,140 @@ def connect_logic_nodes(  # noqa: PLR0913 - one wire needs both ends' node+port;
         "<conf:Segments></conf:Segments>"
         "</conf:LogicConnection>"
     )
-    project.set_member(f"{conn_path}.xml", xml.encode("utf-8"))
+    _set_member_and_index(project, f"{conn_path}.xml", xml.encode("utf-8"))
     return conn_id
+
+
+_LAYOUT_COLUMN_WIDTH = 280
+_LAYOUT_ROW_HEIGHT = 160
+
+
+def _auto_layout(
+    node_keys: list[str], connections: list[dict[str, object]]
+) -> dict[str, tuple[int, int]]:
+    """Place nodes left-to-right by dependency depth, top-to-bottom within a column.
+
+    A node with no incoming wire (within this same batch) starts column 0; each other
+    node's column is one more than the deepest input it depends on. This is a plain
+    longest-path layering, not GPA's own layout algorithm (GPA does not expose one to
+    import) -- good enough to avoid an unreadable stack of nodes at (0, 0), not a claim of
+    matching what a human would draw by hand.
+    """
+    deps: dict[str, set[str]] = {k: set() for k in node_keys}
+    for conn in connections:
+        frm, to = str(conn["from"]), str(conn["to"])
+        if frm in deps and to in deps:
+            deps[to].add(frm)
+
+    column: dict[str, int] = {}
+
+    def depth(key: str, seen: frozenset[str] = frozenset()) -> int:
+        if key in column:
+            return column[key]
+        if key in seen:  # a cycle in the batch's own wiring; stop recursing into it
+            return 0
+        ups = deps.get(key, set())
+        result = 0 if not ups else 1 + max(depth(d, seen | {key}) for d in ups)
+        column[key] = result
+        return result
+
+    for key in node_keys:
+        depth(key)
+
+    row_in_column: dict[int, int] = {}
+    positions: dict[str, tuple[int, int]] = {}
+    for key in node_keys:
+        col = column[key]
+        row = row_in_column.get(col, 0)
+        row_in_column[col] = row + 1
+        positions[key] = (col * _LAYOUT_COLUMN_WIDTH, row * _LAYOUT_ROW_HEIGHT)
+    return positions
+
+
+def build_logic_sheet(  # noqa: C901, PLR0912, PLR0913 - one assembly function; see add_function
+    project: GpaProject,
+    *,
+    device_id: str,
+    name: str,
+    nodes: dict[str, dict[str, object]],
+    connections: list[dict[str, object]] | None = None,
+    catalog: NodeCatalog | None = None,
+    auto_layout: bool = True,
+) -> dict[str, object]:
+    """Build a whole logic sheet in one call: a page, every node, and every wire.
+
+    ``nodes`` maps a caller-chosen key (not a GPA id -- pick any short name, e.g.
+    ``"and1"``) to ``{"type": "LogicModule.Nodes.AndGate", "params": {...}, "x": int,
+    "y": int, "list_counts": {...}}``; only ``"type"`` is required, the rest match
+    ``add_logic_node``'s own keyword meanings. ``connections`` is a list of
+    ``{"from": key, "from_port": name, "to": key, "to_port": name}``, referencing the same
+    keys used in ``nodes`` -- not GPA ids, so a caller never has to thread a UUID returned
+    from one call into the next the way the individual ``add_logic_node``/
+    ``connect_logic_nodes`` calls require (those do need the real id, since they are built
+    to be called one at a time, possibly across a re-open; this function instead keeps the
+    project's own id-index up to date internally as it goes, so one call can build an
+    entire sheet including its wiring without a round trip in between).
+
+    ``auto_layout=True`` (default) places nodes left-to-right by how many wires separate
+    them from a node with no incoming connection in this same batch, top-to-bottom within a
+    column (see ``_auto_layout``) -- not GPA's own layout, just enough spacing that a
+    sheet with many nodes does not stack them unreadably at (0, 0). Pass
+    ``auto_layout=False`` and set ``x``/``y`` per node to place them yourself; an explicit
+    ``x``/``y`` in a node's own dict always wins over the auto-placed position.
+
+    Returns ``{"page_id": str, "node_ids": {key: id}, "connection_ids": [id, ...]}``. Does
+    not validate the result; call ``check_project`` separately, same as every other write
+    function here -- a required port left unfilled or an output never wired is a real
+    finding, not a bug in this function, matching how a hand-built unwired reference sheet
+    behaves in GPA itself.
+    """
+    page_id = add_logic_page(project, device_id=device_id, name=name)
+    page = project.by_id(page_id)
+    if page is None:  # pragma: no cover - add_logic_page always creates it; defensive only
+        msg = f"logic page {page_id} unexpectedly not found right after creation"
+        raise ValueError(msg)
+
+    positions = _auto_layout(list(nodes), connections or []) if auto_layout else {}
+
+    node_ids: dict[str, str] = {}
+    for key, spec in nodes.items():
+        default_x, default_y = positions.get(key, (0, 0))
+        raw_x = spec.get("x", default_x)
+        raw_y = spec.get("y", default_y)
+        params = spec.get("params")
+        list_counts = spec.get("list_counts")
+        node_id = add_logic_node(
+            project,
+            page_id,
+            str(spec["type"]),
+            x=int(raw_x) if isinstance(raw_x, (int, str)) else default_x,
+            y=int(raw_y) if isinstance(raw_y, (int, str)) else default_y,
+            params=params if isinstance(params, dict) else None,
+            list_counts=list_counts if isinstance(list_counts, dict) else None,
+            catalog=catalog,
+        )
+        node_ids[key] = node_id
+
+    connection_ids: list[str] = []
+    for conn in connections or []:
+        from_key, to_key = str(conn["from"]), str(conn["to"])
+        if from_key not in node_ids:
+            msg = f"connection refers to unknown node key {from_key!r}"
+            raise ValueError(msg)
+        if to_key not in node_ids:
+            msg = f"connection refers to unknown node key {to_key!r}"
+            raise ValueError(msg)
+        conn_id = connect_logic_nodes(
+            project,
+            page_id,
+            from_node=node_ids[from_key],
+            from_port=str(conn["from_port"]),
+            to_node=node_ids[to_key],
+            to_port=str(conn["to_port"]),
+        )
+        connection_ids.append(conn_id)
+
+    return {"page_id": page_id, "node_ids": node_ids, "connection_ids": connection_ids}
 
 
 def remove_logic_node(project: GpaProject, node_id: str) -> None:
@@ -1208,6 +1360,7 @@ __all__ = [
     "add_logic_page",
     "add_room",
     "bind_logic_node_datapoint",
+    "build_logic_sheet",
     "connect_logic_nodes",
     "function_datapoints",
     "remove_function",
