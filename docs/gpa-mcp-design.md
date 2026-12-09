@@ -152,6 +152,23 @@ all (`CreateRestartAndReinitializeInputs` in the decompiled source sets
 `Restart` while leaving `HasRestart` at an unresolved/wrong value leaves the port null on
 the device side even though the local XML round-trips fine through `check_project`.
 
+## A real-device lesson: a logic node needs a real FileContainerId
+
+A `LogicNode`'s `FileContainerId` names the node package's filecontainer entity -- not the
+package's own GUID (`NodeSpec.package_id` is a different value entirely). `add_logic_node`
+originally always wrote this empty. The project loaded fine (a `.gpa` with an empty
+`FileContainerId` round-trips and passes `check_project`), but the real device could not
+open its own logic editor afterwards at all: `"Unable to find NodeMetaData"` at project
+load, then a `NullReferenceException` in `LogicNodeViewModelFactory.Create` every time the
+sheet was opened -- confirmed from the device's own GPA client log, 2026-12-10.
+
+`generate._FILE_CONTAINER_IDS` now maps every catalog node type to its real id, confirmed
+stable across two independently-exported `.gpa` files of the same GPA/device version (same
+id for the same node type in both). `add_logic_node` raises a clear error for a type not in
+this table rather than silently writing empty again. Still unverified: no proof this id is
+stable across a *different* GPA/device version than 6.1.2.1729, since only one has been
+checked.
+
 ## A real-device lesson: rebuild from a fresh export, every time
 
 `import_project` failed once with HTTP 500 ("Access to the path ... is denied") on a
