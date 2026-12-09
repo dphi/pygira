@@ -36,7 +36,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -49,7 +55,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -62,7 +74,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -75,7 +91,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "DeactivateAction",
@@ -88,7 +108,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "AbortAndSend",
+      "Abort",
+      "Finish",
+      "Pause",
+      "PauseAndSend"
+     ]
     },
     {
      "name": "DeactivateValue",
@@ -101,7 +128,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "DeactivateAction",
+      "allowed_gate_values": [
+       "AbortAndSend",
+       "PauseAndSend"
+      ]
+     }
     },
     {
      "name": "Output",
@@ -192,7 +226,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -205,7 +245,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -218,7 +264,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -231,7 +281,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "DeactivateAction",
@@ -244,7 +298,12 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "AbortAndSend",
+      "Abort",
+      "Finish"
+     ]
     },
     {
      "name": "DeactivateValue",
@@ -257,7 +316,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "DeactivateAction",
+      "allowed_gate_values": [
+       "AbortAndSend",
+       "PauseAndSend"
+      ]
+     }
     },
     {
      "name": "ActivateAction",
@@ -283,7 +349,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "ActivateAction",
+      "allowed_gate_values": [
+       "True",
+       "true"
+      ]
+     }
     },
     {
      "name": "Input",
@@ -374,7 +447,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -387,7 +466,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -400,7 +485,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -413,7 +502,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "DeactivateAction",
@@ -426,7 +519,12 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "AbortAndSend",
+      "Abort",
+      "Finish"
+     ]
     },
     {
      "name": "DeactivateValue",
@@ -439,7 +537,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "DeactivateAction",
+      "allowed_gate_values": [
+       "AbortAndSend",
+       "PauseAndSend"
+      ]
+     }
     },
     {
      "name": "ActivateAction",
@@ -465,7 +570,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "ActivateAction",
+      "allowed_gate_values": [
+       "True",
+       "true"
+      ]
+     }
     },
     {
      "name": "Input",
@@ -543,7 +655,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -556,7 +674,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -569,7 +693,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -582,7 +710,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "DeactivateAction",
@@ -595,7 +727,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "AbortAndSend",
+      "Abort",
+      "Finish",
+      "Pause",
+      "PauseAndSend"
+     ]
     },
     {
      "name": "DeactivateValue",
@@ -608,7 +747,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "DeactivateAction",
+      "allowed_gate_values": [
+       "AbortAndSend",
+       "PauseAndSend"
+      ]
+     }
     },
     {
      "name": "Output",
@@ -699,7 +845,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -712,7 +864,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -725,7 +883,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -738,7 +900,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "WasShortPress",
@@ -829,7 +995,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -842,7 +1014,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -855,7 +1033,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -868,7 +1050,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "Output",
@@ -959,7 +1145,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -972,7 +1164,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -985,7 +1183,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -998,7 +1200,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "Output",
@@ -1115,7 +1321,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -1128,7 +1340,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -1141,7 +1359,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -1154,7 +1376,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "OpticalOutput",
@@ -1297,7 +1523,12 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "AbortAndSend",
+      "Abort",
+      "Finish"
+     ]
     },
     {
      "name": "DeactivateValue",
@@ -1310,7 +1541,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "DeactivateAction",
+      "allowed_gate_values": [
+       "AbortAndSend",
+       "PauseAndSend"
+      ]
+     }
     },
     {
      "name": "ActivateAction",
@@ -1336,7 +1574,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": false
+     "resolved": false,
+     "gate": {
+      "gate_port": "ActivateAction",
+      "allowed_gate_values": [
+       "True",
+       "true"
+      ]
+     }
     }
    ]
   },
@@ -4013,7 +4258,14 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "==",
+      "<",
+      "<=",
+      ">",
+      ">="
+     ]
     }
    ]
   },
@@ -4195,7 +4447,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Reinitialize",
@@ -4208,7 +4466,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasReinitialize",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "HasRestart",
@@ -4221,7 +4485,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "HasReinitialize",
@@ -4234,7 +4502,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "Output",
@@ -4546,7 +4818,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Output",
@@ -4611,7 +4889,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "TimeoutMode",
@@ -4715,7 +4997,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Output",
@@ -4780,7 +5068,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "TimeoutMode",
@@ -4897,7 +5189,13 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "gate": {
+      "gate_port": "HasRestart",
+      "allowed_gate_values": [
+       "Yes"
+      ]
+     }
     },
     {
      "name": "Output",
@@ -4962,7 +5260,11 @@
      "min_value": null,
      "max_value": null,
      "list_prefix": null,
-     "resolved": true
+     "resolved": true,
+     "allowed_values": [
+      "Yes",
+      "No"
+     ]
     },
     {
      "name": "TimeoutMode",

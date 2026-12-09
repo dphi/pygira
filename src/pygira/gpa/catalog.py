@@ -17,12 +17,39 @@ CATALOG_PATH = Path(__file__).with_name("nodes.json")
 PortKind = Literal["input", "parameter", "output"]
 
 
+class PortGate(BaseModel):
+    """A port that exists only when a sibling "gate" port holds a particular value.
+
+    Confirmed from GPA's decompiled ``NodeHelperExtensions`` (e.g.
+    ``CreateRestartAndReinitializeInputs`` only creates ``Restart``/``Reinitialize`` at
+    all when ``HasRestart``/``HasReinitialize`` is ``"Yes"``) and from two real uploads,
+    2026-12-10: writing a gated port into the saved XML while its gate does not hold
+    crashes GPA's own config parser (``"Configuration has non-applicable members"``), and
+    a static ``[Input(IsRequired = true)]`` attribute in the decompiled source does not
+    mean the port is always required -- it is only required while its gate holds, since
+    the port does not exist at all otherwise.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    gate_port: str
+    allowed_gate_values: tuple[str, ...]
+
+
 class PortSpec(BaseModel):
     """One port of a node type.
 
     ``kind`` is ``input`` for wired inputs, ``parameter`` for values set in the property panel
     (GPA's ``IsInput=false``), ``output`` for outputs. ``list_prefix`` is set for ports that
     GPA creates N times (``Input1``, ``Input2``, ...); then ``name`` equals the prefix.
+
+    ``allowed_values`` is the real, confirmed set of strings GPA accepts for an enum-typed
+    port (``EnumValueObject.Validate`` in the decompiled source rejects anything else with
+    ``ValueObjectConversionException``). ``None`` means either the port is not an enum, or
+    its real allowed values have not been confirmed yet -- callers must not assume ``None``
+    means "anything goes"; it means "unverified", and a caller writing an enum value for
+    such a port should confirm it against the node's own decompiled source first (see
+    ``docs/gpa-source-analysis.md``).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -38,6 +65,8 @@ class PortSpec(BaseModel):
     max_value: float | None = None
     list_prefix: str | None = None
     resolved: bool = True
+    allowed_values: tuple[str, ...] | None = None
+    gate: PortGate | None = None
 
 
 class NodeSpec(BaseModel):
@@ -69,6 +98,23 @@ class NodeSpec(BaseModel):
             ):
                 return p
         return None
+
+    def gate_satisfied(self, port_name: str, values: dict[str, str]) -> bool:
+        """Return whether ``port_name`` currently exists, given the other ports' values.
+
+        A port with no ``gate`` always exists (returns ``True``). ``values`` maps port
+        name to its current string value (e.g. the ones about to be written, or already
+        parsed from a real node) -- a missing gate port in ``values`` falls back to that
+        gate port's own catalog default.
+        """
+        port = self.port(port_name)
+        if port is None or port.gate is None:
+            return True
+        gate_value = values.get(port.gate.gate_port)
+        if gate_value is None:
+            gate_spec = self.port(port.gate.gate_port)
+            gate_value = gate_spec.default if gate_spec else None
+        return gate_value in port.gate.allowed_gate_values
 
 
 class NodeCatalog(BaseModel):
