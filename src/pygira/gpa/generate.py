@@ -1491,6 +1491,26 @@ def remove_logic_node(project: GpaProject, node_id: str) -> None:
     project.remove_member(node.path)
 
 
+def remove_logic_page(project: GpaProject, page_id: str) -> None:
+    """Remove a whole logic page: every node on it, every connection, then the page itself.
+
+    For replacing a sheet that was uploaded with a mistake in it -- removing the page and
+    adding a corrected one back avoids leaving two pages with the same name on the device
+    (confirmed needed in practice: a real upload with a bad enum value crashed GPA's own
+    logic editor on open, and the fix was a fresh export + remove this page + rebuild it
+    correctly, not a second page alongside the broken one, 2026-12-09).
+    """
+    page = project.by_id(page_id)
+    if page is None or page.root_tag != "Logicpage":
+        msg = f"logic page {page_id} not found"
+        raise ValueError(msg)
+    page_prefix = page.path.removesuffix(".xml") + "/"
+    for e in list(project.entities.values()):
+        if e.kind in ("logicnodes", "logicconnections") and e.path.startswith(page_prefix):
+            project.remove_member(e.path)
+    project.remove_member(page.path)
+
+
 __all__ = [
     "SlotBinding",
     "add_function",
@@ -1504,6 +1524,7 @@ __all__ = [
     "function_datapoints",
     "remove_function",
     "remove_logic_node",
+    "remove_logic_page",
     "remove_room",
     "room_functions",
     "set_converter_source",

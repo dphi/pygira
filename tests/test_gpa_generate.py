@@ -18,6 +18,7 @@ from pygira.gpa.generate import (
     function_datapoints,
     remove_function,
     remove_logic_node,
+    remove_logic_page,
     remove_room,
     room_functions,
     set_converter_source,
@@ -976,3 +977,26 @@ def test_converter_nodes_own_ports_are_exempt_from_port_unconnected() -> None:
     findings = check_project(q)
     converter_findings = [f for f in findings if f.page == "ConvPorts" and f.node == "Type converter"]
     assert converter_findings == []
+
+
+def test_remove_logic_page_drops_its_nodes_and_connections() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="ToRemove")
+    q = GpaProject(p.to_bytes())
+    n1 = add_logic_node(q, page_id, "LogicModule.Nodes.AndGate")
+    n2 = add_logic_node(q, page_id, "LogicModule.Nodes.NotGate")
+    r = GpaProject(q.to_bytes())
+    connect_logic_nodes(r, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Input")
+    s = GpaProject(r.to_bytes())
+    remove_logic_page(s, page_id)
+    t = GpaProject(s.to_bytes())
+    assert t.by_id(page_id) is None
+    assert t.by_id(n1) is None
+    assert t.by_id(n2) is None
+    assert not [pg for pg in t.logic_pages() if pg.name == "ToRemove"]
+
+
+def test_remove_logic_page_rejects_unknown_id() -> None:
+    p = GpaProject(_build())
+    with pytest.raises(ValueError, match="not found"):
+        remove_logic_page(p, "not-a-real-id")
