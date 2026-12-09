@@ -155,6 +155,14 @@ class LogicNode(_Model):
     inputs: tuple[LogicPort, ...]
     outputs: tuple[LogicPort, ...]
     is_converter: bool
+    previous_node: str
+    """A converter's source node id (GPA's own ``PreviousNode`` field). Empty for a
+    non-converter. Together with ``port_name``, this is how GPA resolves a converter's
+    actual input type -- not via a ``LogicConnection`` wire; see
+    ``LogicEditorValidator.TraverseConverters`` in ``docs/gpa-source-analysis.md``."""
+    port_name: str
+    """The source port name on ``previous_node`` a converter converts. Empty for a
+    non-converter."""
 
 
 class LogicConnection(_Model):
@@ -472,6 +480,8 @@ class GpaProject:
             inputs=ports("Inputs"),
             outputs=ports("Outputs"),
             is_converter=(e.get("IsConverter", "") or "").lower() == "true",
+            previous_node=e.get("PreviousNode", "") or "",
+            port_name=e.get("PortName", "") or "",
         )
 
     def logic_graphs(self) -> list[Any]:
