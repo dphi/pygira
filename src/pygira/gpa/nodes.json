@@ -5496,7 +5496,47 @@
    "is_converter": false,
    "base_class": "",
    "has_validate": false,
-   "ports": []
+   "ports": [
+    {
+     "name": "datapoint",
+     "property": "Datapoint",
+     "kind": "parameter",
+     "port_type": "DATAPOINT",
+     "required": false,
+     "default_shown": false,
+     "default": null,
+     "min_value": null,
+     "max_value": null,
+     "list_prefix": null,
+     "resolved": true
+    },
+    {
+     "name": "ReadOnStartup",
+     "property": "ReadOnStartup",
+     "kind": "parameter",
+     "port_type": "BOOL",
+     "required": false,
+     "default_shown": false,
+     "default": "true",
+     "min_value": null,
+     "max_value": null,
+     "list_prefix": null,
+     "resolved": true
+    },
+    {
+     "name": "Output",
+     "property": "Output",
+     "kind": "output",
+     "port_type": "ANY",
+     "required": true,
+     "default_shown": true,
+     "default": null,
+     "min_value": null,
+     "max_value": null,
+     "list_prefix": null,
+     "resolved": true
+    }
+   ]
   }
  ]
 }
