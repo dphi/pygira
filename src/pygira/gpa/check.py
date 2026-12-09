@@ -148,7 +148,14 @@ class _Checker:
             )
         return spec
 
-    def _node(self, page: LogicPage, node: LogicNode) -> None:
+    def _node(self, page: LogicPage, node: LogicNode) -> None:  # noqa: C901 - one pass per
+        # node over a small, fixed set of checks; splitting would scatter related logic.
+        if node.is_converter:
+            # LogicEditorValidator.ValidatePortsInternal returns immediately for a
+            # converter node -- its Input/Output are resolved via PreviousNode/PortName,
+            # never via a normal wire, so checking them the usual way would always flag a
+            # "not connected" that is not a real finding.
+            return
         spec = self._spec(page, node)
         legacy = node.type in _LEGACY_IO
         wired_in = {c.to_port for c in page.connections if c.to_node == node.id}
@@ -227,6 +234,45 @@ class _Checker:
                 node=node.name,
             )
 
+    def _traverse_converters(
+        self, nodes: dict[str, LogicNode], src: LogicNode, sp: LogicPort
+    ) -> tuple[LogicNode, LogicPort] | None:
+        """Walk through any chain of converter nodes tagged onto ``src``'s port ``sp``.
+
+        Copy of ``LogicEditorValidator.TraverseConverters``: a converter is found by its
+        own ``PreviousNode``/``PortName`` fields, not by a ``LogicConnection`` wire -- GPA
+        builds a ``(PreviousNode, PortName) -> converter`` map once per page and chases it
+        forward from the real source port until it reaches a node that is not a converter.
+        Returns ``None`` (meaning: skip the type check, matching the real validator, which
+        silently stops rather than raising a port-missing error here) if a converter's own
+        input or output port cannot be found.
+        """
+        cur_node, cur_port = src, sp
+        seen: set[str] = set()
+        while True:
+            conv = next(
+                (
+                    n
+                    for n in nodes.values()
+                    if n.is_converter
+                    and n.previous_node == cur_node.id
+                    and n.port_name == cur_port.name
+                ),
+                None,
+            )
+            if conv is None:
+                return cur_node, cur_port
+            if conv.id in seen:  # defend against a cycle of converters tagging each other
+                return None
+            seen.add(conv.id)
+            conv_in = next(iter(conv.inputs), None)
+            if conv_in is None or not _connection_types_ok(conv_in, cur_port):
+                return None
+            conv_out = next(iter(conv.outputs), None)
+            if conv_out is None:
+                return None
+            cur_node, cur_port = conv, conv_out
+
     def _connection(
         self,
         page: LogicPage,
@@ -265,13 +311,23 @@ class _Checker:
                 )
         if sp is None or dp is None or not sp.is_visible or not dp.is_visible:
             return
-        ok = _connection_types_ok(dp, sp)
+        traversed = self._traverse_converters(nodes, src, sp)
+        if traversed is None:
+            return
+        effective_src, effective_sp = traversed
+        ok = _connection_types_ok(dp, effective_sp)
         if ok is False:
             self.add(
                 "error",
                 "logic.conn-type",
                 f"'{from_port}' ({sp.port_type}) of '{src.name}' cannot feed '{to_port}' "
-                f"({dp.minimal_port_type}) of '{dst.name}'.",
+                f"({dp.minimal_port_type}) of '{dst.name}'"
+                + (
+                    f" (via converter '{effective_src.name}')"
+                    if effective_src.id != src.id
+                    else ""
+                )
+                + ".",
                 cls,
                 page=page.name,
             )
