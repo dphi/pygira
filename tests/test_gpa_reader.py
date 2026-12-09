@@ -7,8 +7,10 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from lxml import etree
 
 from pygira.gpa import GpaError, GpaProject, format_group_address, parse_group_address
+from pygira.gpa.reader import LogicConnection
 
 P = "projects/$11111111-1111-1111-1111-111111111111"
 LOGIC = f"{P}/applications/$22222222-2222-2222-2222-222222222222/logic/$33333333-3333-3333-3333-333333333333"
@@ -230,3 +232,46 @@ def test_real_project_roundtrip_if_present() -> None:
     with zipfile.ZipFile(io.BytesIO(src)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
         assert a.namelist() == b.namelist()
         assert all(a.read(n) == b.read(n) for n in a.namelist())
+
+
+def test_logic_port_to_xml_element_round_trips() -> None:
+    """LogicPort.to_xml_element() is the exact inverse of GpaProject._port -- a model
+    built from scratch or parsed from real XML must serialize back to an XML element
+    that reparses to an equal LogicPort."""
+    (page,) = GpaProject(_build()).logic_pages()
+    for node in page.nodes:
+        for port in (*node.inputs, *node.outputs):
+            reparsed = GpaProject._port(port.to_xml_element())
+            assert reparsed == port
+
+
+def test_logic_node_to_xml_round_trips() -> None:
+    """LogicNode.to_xml() is the exact inverse of GpaProject._node."""
+    p = GpaProject(_build())
+    (page,) = p.logic_pages()
+    for node in page.nodes:
+        data = node.to_xml()
+        root = etree.fromstring(data)
+        entity = p._entity("test.xml", root)
+        reparsed = p._node(entity, node.page_id)
+        assert reparsed == node
+
+
+def test_logic_connection_to_xml_round_trips() -> None:
+    """LogicConnection.to_xml() is the exact inverse of the connection parsing in
+    GpaProject.logic_pages()."""
+    p = GpaProject(_build())
+    (page,) = p.logic_pages()
+    for conn in page.connections:
+        data = conn.to_xml()
+        root = etree.fromstring(data)
+        entity = p._entity("test.xml", root)
+        reparsed = LogicConnection(
+            id=entity.id,
+            page_id=conn.page_id,
+            from_node=entity.get("From", "") or "",
+            from_port=entity.get("FromName", "") or "",
+            to_node=entity.get("To", "") or "",
+            to_port=entity.get("ToName", "") or "",
+        )
+        assert reparsed == conn

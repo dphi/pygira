@@ -127,7 +127,15 @@ class Assoc(_Model):
 
 
 class LogicPort(_Model):
-    """A node input, parameter or output as stored in the node XML."""
+    """A node input, parameter or output as stored in the node XML.
+
+    Shared by both the reader and the writer (``generate.py``): a caller builds one of
+    these directly (``LogicPort(name=..., value=..., ...)``) instead of hand-writing XML
+    attribute strings, then ``to_xml_element()`` serializes it -- the exact inverse of
+    ``GpaProject._port``, which parses this same shape. One model, one shape, read and
+    write both use it; keeps the attribute spelling (``IsNull``, ``EffectivePortType``,
+    ...) in exactly one place instead of duplicated between a parser and a builder.
+    """
 
     name: str
     value: str | None
@@ -139,6 +147,36 @@ class LogicPort(_Model):
     minimal_port_type: str
     param_type: str | None
     entity_id: str | None
+
+    def to_xml_element(self) -> etree._Element:
+        """Build the ``<conf:Parameter>`` element this port would parse back into.
+
+        Exact inverse of ``GpaProject._port``: every attribute that parser reads is
+        written here, in the same shape, so ``GpaProject._port(port.to_xml_element())``
+        round-trips to an equal ``LogicPort``.
+        """
+        el = etree.Element(f"{{{NS}}}Parameter")
+        if self.param_type is not None:
+            el.set("Type", self.param_type)
+        el.set("Name", self.name)
+        if self.entity_id is not None:
+            el.set("EntityId", self.entity_id)
+        if self.param_type is None:
+            el.set("IsNull", "TRUE" if self.is_null else "FALSE")
+            if not self.is_null and self.value is not None:
+                el.set("Value", self.value)
+        el.set("IsVisible", "True" if self.is_visible else "False")
+        if self.is_input is not None:
+            el.set("IsInput", "True" if self.is_input else "False")
+            el.set("IsConnected", "True" if self.is_connected else "False")
+        elif self.is_connected:
+            # An output port: is_input is None (never set on an output in a real
+            # export), but IsConnected is still written when true -- matches a real
+            # "AND gate" Output's XML (IsConnected present, no IsInput attribute).
+            el.set("IsConnected", "True")
+        el.set("EffectivePortType", self.port_type)
+        el.set("MinimalPortType", self.minimal_port_type)
+        return el
 
 
 class LogicNode(_Model):
@@ -164,6 +202,53 @@ class LogicNode(_Model):
     """The source port name on ``previous_node`` a converter converts. Empty for a
     non-converter."""
 
+    def to_xml(self) -> bytes:
+        """Build the ``LogicNode`` entity XML this node would parse back into.
+
+        Exact inverse of ``GpaProject._node``, the exact structure/attributes GPA itself
+        writes (confirmed against real exports including a real "Und-Gatter"/"Eingang"/
+        "Ausgang" node, see ``docs/gpa-source-analysis.md``).
+        """
+        inputs = "".join(
+            etree.tostring(p.to_xml_element(), encoding="unicode") for p in self.inputs
+        )
+        outputs = "".join(
+            etree.tostring(p.to_xml_element(), encoding="unicode") for p in self.outputs
+        )
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:LogicNode xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"<conf:Type>{self.type}</conf:Type>"
+            "<conf:Category />"
+            f"<conf:NodeName>{self.name}</conf:NodeName>"
+            f"<conf:Version>{self.version}</conf:Version>"
+            f"<conf:FileContainerId>{self.file_container_id}</conf:FileContainerId>"
+            f"<conf:Location><conf:X>{self.x}</conf:X><conf:Y>{self.y}</conf:Y></conf:Location>"
+            f"<conf:Inputs>{inputs}</conf:Inputs>"
+            f"<conf:Outputs>{outputs}</conf:Outputs>"
+            f"<conf:IsConverter>{'True' if self.is_converter else 'False'}</conf:IsConverter>"
+            "<conf:PortName />"
+            "<conf:PreviousNode />"
+            "<conf:NextNode />"
+            "<conf:ParentNode />"
+            "<conf:SelectedNodeColor>#FFFFFFFF</conf:SelectedNodeColor>"
+            "<conf:Notes />"
+            "</conf:LogicNode>"
+        )
+        root = etree.fromstring(xml.encode("utf-8"))
+        if self.previous_node:
+            prev_el = next(c for c in root if _local(str(c.tag)) == "PreviousNode")
+            prev_el.text = self.previous_node
+        if self.port_name:
+            port_name_el = next(c for c in root if _local(str(c.tag)) == "PortName")
+            port_name_el.text = self.port_name
+        return (
+            b'<?xml version="1.0" encoding="utf-8"?>\n'
+            + etree.tostring(root, encoding="utf-8")
+        )
+
 
 class LogicConnection(_Model):
     """A connection between two node ports."""
@@ -174,6 +259,27 @@ class LogicConnection(_Model):
     from_port: str
     to_node: str
     to_port: str
+
+    def to_xml(self) -> bytes:
+        """Build the ``LogicConnection`` entity XML this connection would parse back into."""
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:LogicConnection xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            "<conf:EntityName>My connection</conf:EntityName>"
+            "<conf:Author></conf:Author>"
+            "<conf:LineType>ElbowArrow</conf:LineType>"
+            f"<conf:From>{self.from_node}</conf:From>"
+            f"<conf:To>{self.to_node}</conf:To>"
+            f"<conf:FromName>{self.from_port}</conf:FromName>"
+            f"<conf:ToName>{self.to_port}</conf:ToName>"
+            "<conf:IsUserModified>False</conf:IsUserModified>"
+            "<conf:ZOrder>1</conf:ZOrder>"
+            "<conf:IsVirtual>False</conf:IsVirtual>"
+            "<conf:Segments></conf:Segments>"
+            "</conf:LogicConnection>"
+        )
+        return xml.encode("utf-8")
 
 
 class LogicPage(_Model):
