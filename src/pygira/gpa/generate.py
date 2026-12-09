@@ -55,13 +55,13 @@ from typing import TYPE_CHECKING, NamedTuple
 from lxml import etree
 
 from pygira.gpa.catalog import load_catalog
-from pygira.gpa.reader import LogicConnection, LogicNode, LogicPort
+from pygira.gpa.reader import DataPointView, KnxDataPoint, LogicConnection, LogicNode, LogicPort
 from pygira.gpa.templates import VALUE_TYPE_URNS
 
 if TYPE_CHECKING:
     from pygira.gpa.catalog import NodeCatalog, NodeSpec, PortSpec
     from pygira.gpa.reader import Entity, GpaProject
-    from pygira.gpa.templates import ChannelTemplate
+    from pygira.gpa.templates import ChannelTemplate, SlotSpec
 
 NS = "http://service.schema.gira.de/configuration"
 _KNX_GA_CHANNEL_URN = "de.gira.schema.channels.KnxGaChannel"
@@ -237,6 +237,85 @@ def _assoc_xml(
     return xml.encode("utf-8")
 
 
+def _build_slot_binding(  # noqa: PLR0913 - one binding needs all of these; see add_function
+    project: GpaProject,
+    *,
+    cv_path: str,
+    ga_channel_path: str,
+    ga_channel_name: str,
+    device_id: str,
+    function_name: str,
+    index: int,
+    slot: SlotSpec,
+    binding: SlotBinding,
+) -> tuple[DataPointView, KnxDataPoint | None, str]:
+    """Build one slot's ``DataPointView`` and, if bound, its ``KnxDataPoint``.
+
+    Shared by ``add_function`` and ``update_function`` so the two never drift apart on how
+    a binding becomes GPA entities -- this was previously duplicated inline in both
+    functions. Returns ``(datapoint_view, knx_datapoint_or_none, knx_datapoint_path)``; the
+    path is returned even when the datapoint is ``None`` so the caller never has to
+    recompute it, but is only meaningful together with a non-``None`` datapoint.
+    """
+    dp_id = _new_id()
+    has_ga = binding.read_write_ga is not None
+    kdp_id = _new_id()
+    kdp_logical_name = f"{function_name.replace(' ', '')}{slot.name.replace('-', '')}"
+    data_point_urn = (
+        _gds_datapoint_urn(project, device_id, ga_channel_name, kdp_logical_name) if has_ga else ""
+    )
+    dpv = DataPointView(
+        id=dp_id,
+        channelview_id="",
+        name=slot.name,
+        logical_name=slot.name,
+        datapoint_type_urn=slot.datapoint_type_urn,
+        datapoint_urn=data_point_urn,
+        index=index,
+    )
+    if not has_ga:
+        return dpv, None, ""
+
+    value_types = VALUE_TYPE_URNS.get(slot.datapoint_type_urn)
+    if value_types is None:
+        msg = f"no ValueTypeUrn mapping for {slot.datapoint_type_urn}; add it to VALUE_TYPE_URNS"
+        raise ValueError(msg)
+    value_type_urn, value_subtype_urn = value_types
+    kdp_path = f"{ga_channel_path}/knxdatapoints/${kdp_id}"
+    ga = binding.read_write_ga
+    dpt_string = binding.dpt_knx
+    status_or_write_ga = binding.status_ga if binding.status_ga is not None else ga
+    kdp = KnxDataPoint(
+        id=kdp_id,
+        channel_id="",
+        name=f"{function_name} {slot.name}",
+        logical_name=kdp_logical_name,
+        dpt=dpt_string or None,
+        datapoint_type=slot.datapoint_type_urn,
+        read_ga=None if binding.write_only else status_or_write_ga,
+        write_ga=ga,
+        listener_gas=(),
+        value_type_urn=value_type_urn,
+        # GPA's own exports use this exact casing (capital T in "SubType") -- a lowercase
+        # "ValueSubtypeUrn" round-trips silently (check_project does not flag it) but
+        # GPA's own field name differs, confirmed by reading a real export, 2026-12-06.
+        value_sub_type_urn=value_subtype_urn,
+        read_operation=not binding.write_only,
+        write_operation=True,
+        event_operation=not binding.write_only,
+        # GPA's "Initialwert" radio group (Kein / Vom KNX Bus lesen / Vorgabewert / Wert
+        # beibehalten) is actually driven by DefaultValueInit, NOT by PermitReadFromBus
+        # alone -- confirmed by exporting a project where the user set "Vom KNX Bus lesen"
+        # by hand in the GPA UI and reading the result: DefaultValueInit="readonstart"
+        # there, "none" on every datapoint left at "Kein" (2026-12-06). PermitReadFromBus
+        # must still also be "true" (GPA writes both together in that export).
+        default_value_init="none" if binding.write_only else "readonstart",
+        permit_read_from_bus=not binding.write_only,
+        save_value=False,
+    )
+    return dpv, kdp, kdp_path
+
+
 def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting would scatter
     # the per-fix comments that explain why each association/field exists.
     project: GpaProject,
@@ -358,85 +437,22 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
         if slot is None:
             msg = f"{template.channel_type_urn} has no slot named {binding.slot_name!r}"
             raise ValueError(msg)
-        dp_id = _new_id()
-        dp_path = f"{cv_path}/datapointviews/${dp_id}"
-        has_ga = binding.read_write_ga is not None
-        kdp_id = _new_id()
-        kdp_logical_name = f"{name.replace(' ', '')}{slot.name.replace('-', '')}"
-        data_point_urn = (
-            _gds_datapoint_urn(project, device_id, ga_channel.name, kdp_logical_name)
-            if has_ga
-            else ""
+        dpv, kdp, kdp_path = _build_slot_binding(
+            project,
+            cv_path=cv_path,
+            ga_channel_path=ga_channel_path,
+            ga_channel_name=ga_channel.name,
+            device_id=device_id,
+            function_name=name,
+            index=index,
+            slot=slot,
+            binding=binding,
         )
-        project.set_member(
-            f"{dp_path}.xml",
-            _entity_xml(
-                "DataPointView",
-                dp_id,
-                slot.name,
-                {
-                    "LogicalName": slot.name,
-                    "DataPointTypeUrn": slot.datapoint_type_urn,
-                    "DataPointUrn": data_point_urn,
-                    "Index": str(index),
-                },
-            ),
-        )
-        if not has_ga:
+        dp_path = f"{cv_path}/datapointviews/${dpv.id}"
+        project.set_member(f"{dp_path}.xml", dpv.to_xml())
+        if kdp is None:
             continue
-        value_types = VALUE_TYPE_URNS.get(slot.datapoint_type_urn)
-        if value_types is None:
-            msg = (
-                f"no ValueTypeUrn mapping for {slot.datapoint_type_urn}; add it to VALUE_TYPE_URNS"
-            )
-            raise ValueError(msg)
-        value_type_urn, value_subtype_urn = value_types
-        kdp_path = f"{ga_channel_path}/knxdatapoints/${kdp_id}"
-        ga = binding.read_write_ga
-        dpt_string = binding.dpt_knx
-        dpt_code = dpt_string.split(" ", 1)[0] if dpt_string else ""
-        project.set_member(
-            f"{kdp_path}.xml",
-            _entity_xml(
-                "KnxDataPoint",
-                kdp_id,
-                f"{name} {slot.name}",
-                {
-                    "LogicalName": kdp_logical_name,
-                    "Enabled": "true",
-                    "Visible": "true",
-                    "ValueTypeUrn": value_type_urn,
-                    # GPA's own exports use this exact casing (capital T in "SubType") --
-                    # a lowercase "ValueSubtypeUrn" round-trips silently (check_project does
-                    # not flag it) but GPA's own field name differs, confirmed by reading a
-                    # real export, 2026-12-06.
-                    "ValueSubTypeUrn": value_subtype_urn,
-                    "DataPointTypeUrn": slot.datapoint_type_urn,
-                    "ReadOperation": "false" if binding.write_only else "true",
-                    "WriteOperation": "true",
-                    "EventOperation": "false" if binding.write_only else "true",
-                    "ReadGroupAddress": (
-                        ""
-                        if binding.write_only
-                        else str(binding.status_ga if binding.status_ga is not None else ga)
-                    ),
-                    "WriteGroupAddress": str(ga),
-                    "DataTypeKnx": dpt_code,
-                    "DataTypeKnxString": dpt_string,
-                    "SaveValue": "false",
-                    # GPA's "Initialwert" radio group (Kein / Vom KNX Bus lesen /
-                    # Vorgabewert / Wert beibehalten) is actually driven by
-                    # DefaultValueInit, NOT by PermitReadFromBus alone -- confirmed by
-                    # exporting a project where the user set "Vom KNX Bus lesen" by hand in
-                    # the GPA UI and reading the result: DefaultValueInit="readonstart"
-                    # there, "none" on every datapoint left at "Kein" (2026-12-06).
-                    # PermitReadFromBus must still also be "true" (GPA writes both together
-                    # in that export), so both are set from the same condition.
-                    "DefaultValueInit": "none" if binding.write_only else "readonstart",
-                    "PermitReadFromBus": "false" if binding.write_only else "true",
-                },
-            ),
-        )
+        project.set_member(f"{kdp_path}.xml", kdp.to_xml())
         assoc_id = _new_id()
         assoc_path = f"{kdp_path}/datapointviews/${assoc_id}"
         project.set_member(
@@ -445,8 +461,8 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
                 assoc_path,
                 assoc_id,
                 "cv2kd",
-                (f"{kdp_path}", "knxdatapoint", kdp_id),
-                (f"{dp_path}", "datapointview", dp_id),
+                (f"{kdp_path}", "knxdatapoint", kdp.id),
+                (f"{dp_path}", "datapointview", dpv.id),
             ),
         )
     return cv_id
@@ -517,73 +533,22 @@ def update_function(  # noqa: C901, PLR0912, PLR0915
         if slot is None:
             msg = f"{template.channel_type_urn} has no slot named {binding.slot_name!r}"
             raise ValueError(msg)
-        dp_id = _new_id()
-        dp_path = f"{cv_path}/datapointviews/${dp_id}"
-        has_ga = binding.read_write_ga is not None
-        kdp_id = _new_id()
-        kdp_logical_name = f"{function_name.replace(' ', '')}{slot.name.replace('-', '')}"
-        data_point_urn = (
-            _gds_datapoint_urn(project, device_id, ga_channel.name, kdp_logical_name)
-            if has_ga
-            else ""
+        dpv_model, kdp_model, kdp_path = _build_slot_binding(
+            project,
+            cv_path=cv_path,
+            ga_channel_path=ga_channel_path,
+            ga_channel_name=ga_channel.name,
+            device_id=device_id,
+            function_name=function_name,
+            index=index,
+            slot=slot,
+            binding=binding,
         )
-        project.set_member(
-            f"{dp_path}.xml",
-            _entity_xml(
-                "DataPointView",
-                dp_id,
-                slot.name,
-                {
-                    "LogicalName": slot.name,
-                    "DataPointTypeUrn": slot.datapoint_type_urn,
-                    "DataPointUrn": data_point_urn,
-                    "Index": str(index),
-                },
-            ),
-        )
-        if not has_ga:
+        dp_path = f"{cv_path}/datapointviews/${dpv_model.id}"
+        project.set_member(f"{dp_path}.xml", dpv_model.to_xml())
+        if kdp_model is None:
             continue
-        value_types = VALUE_TYPE_URNS.get(slot.datapoint_type_urn)
-        if value_types is None:
-            msg = (
-                f"no ValueTypeUrn mapping for {slot.datapoint_type_urn}; add it to VALUE_TYPE_URNS"
-            )
-            raise ValueError(msg)
-        value_type_urn, value_subtype_urn = value_types
-        kdp_path = f"{ga_channel_path}/knxdatapoints/${kdp_id}"
-        ga = binding.read_write_ga
-        dpt_string = binding.dpt_knx
-        dpt_code = dpt_string.split(" ", 1)[0] if dpt_string else ""
-        project.set_member(
-            f"{kdp_path}.xml",
-            _entity_xml(
-                "KnxDataPoint",
-                kdp_id,
-                f"{function_name} {slot.name}",
-                {
-                    "LogicalName": kdp_logical_name,
-                    "Enabled": "true",
-                    "Visible": "true",
-                    "ValueTypeUrn": value_type_urn,
-                    "ValueSubTypeUrn": value_subtype_urn,
-                    "DataPointTypeUrn": slot.datapoint_type_urn,
-                    "ReadOperation": "false" if binding.write_only else "true",
-                    "WriteOperation": "true",
-                    "EventOperation": "false" if binding.write_only else "true",
-                    "ReadGroupAddress": (
-                        ""
-                        if binding.write_only
-                        else str(binding.status_ga if binding.status_ga is not None else ga)
-                    ),
-                    "WriteGroupAddress": str(ga),
-                    "DataTypeKnx": dpt_code,
-                    "DataTypeKnxString": dpt_string,
-                    "SaveValue": "false",
-                    "DefaultValueInit": "none" if binding.write_only else "readonstart",
-                    "PermitReadFromBus": "false" if binding.write_only else "true",
-                },
-            ),
-        )
+        project.set_member(f"{kdp_path}.xml", kdp_model.to_xml())
         assoc_id = _new_id()
         assoc_path = f"{kdp_path}/datapointviews/${assoc_id}"
         project.set_member(
@@ -592,8 +557,8 @@ def update_function(  # noqa: C901, PLR0912, PLR0915
                 assoc_path,
                 assoc_id,
                 "cv2kd",
-                (f"{kdp_path}", "knxdatapoint", kdp_id),
-                (f"{dp_path}", "datapointview", dp_id),
+                (f"{kdp_path}", "knxdatapoint", kdp_model.id),
+                (f"{dp_path}", "datapointview", dpv_model.id),
             ),
         )
 
@@ -848,34 +813,26 @@ def add_knx_datapoint(  # noqa: PLR0913 - one function covers both read and writ
     ga_channel = _knx_ga_channel(project)
     kdp_id = _new_id()
     kdp_path = f"{ga_channel.path.removesuffix('.xml')}/knxdatapoints/${kdp_id}"
-    dpt_code = dpt_knx.split(" ", 1)[0] if dpt_knx else ""
-    _set_member_and_index(
-        project,
-        f"{kdp_path}.xml",
-        _entity_xml(
-            "KnxDataPoint",
-            kdp_id,
-            name,
-            {
-                "LogicalName": name.replace(" ", ""),
-                "Enabled": "true",
-                "Visible": "true",
-                "ValueTypeUrn": value_type_urn,
-                "ValueSubTypeUrn": value_subtype_urn,
-                "DataPointTypeUrn": datapoint_type_urn,
-                "ReadOperation": "true" if read_ga is not None else "false",
-                "WriteOperation": "true" if write_ga is not None else "false",
-                "EventOperation": "true" if read_ga is not None else "false",
-                "ReadGroupAddress": str(read_ga) if read_ga is not None else "",
-                "WriteGroupAddress": str(write_ga) if write_ga is not None else "",
-                "DataTypeKnx": dpt_code,
-                "DataTypeKnxString": dpt_knx,
-                "SaveValue": "false",
-                "DefaultValueInit": "readonstart" if read_ga is not None else "none",
-                "PermitReadFromBus": "true" if read_ga is not None else "false",
-            },
-        ),
+    kdp = KnxDataPoint(
+        id=kdp_id,
+        channel_id="",
+        name=name,
+        logical_name=name.replace(" ", ""),
+        dpt=dpt_knx or None,
+        datapoint_type=datapoint_type_urn,
+        read_ga=read_ga,
+        write_ga=write_ga,
+        listener_gas=(),
+        value_type_urn=value_type_urn,
+        value_sub_type_urn=value_subtype_urn,
+        read_operation=read_ga is not None,
+        write_operation=write_ga is not None,
+        event_operation=read_ga is not None,
+        default_value_init="readonstart" if read_ga is not None else "none",
+        permit_read_from_bus=read_ga is not None,
+        save_value=False,
     )
+    _set_member_and_index(project, f"{kdp_path}.xml", kdp.to_xml())
     return kdp_id
 
 

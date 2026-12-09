@@ -309,7 +309,15 @@ class GroupAddress(_Model):
 
 
 class KnxDataPoint(_Model):
-    """A KNX datapoint of a device channel."""
+    """A KNX datapoint of a device channel.
+
+    Shared by reader and writer (``generate.py``): the write-only fields below (
+    ``value_type_urn`` onward) are ``None``/``False`` by default and are not populated by
+    ``GpaProject.knx_datapoints()`` (the reader has never needed them so far) -- a caller
+    building a new ``KnxDataPoint`` from scratch (``add_function``, ``add_knx_datapoint``)
+    sets them explicitly and calls ``to_xml()``, the exact inverse of GPA's own real export
+    shape (see ``docs/gpa-source-analysis.md``).
+    """
 
     id: str
     channel_id: str
@@ -320,6 +328,93 @@ class KnxDataPoint(_Model):
     read_ga: int | None
     write_ga: int | None
     listener_gas: tuple[int, ...]
+    value_type_urn: str | None = None
+    value_sub_type_urn: str | None = None
+    enabled: bool = True
+    visible: bool = True
+    read_operation: bool = True
+    write_operation: bool = True
+    event_operation: bool = True
+    permit_read_from_bus: bool = True
+    save_value: bool = False
+    default_value_init: str = "readonstart"
+    """GPA's "Initialwert" radio: ``"none"``, ``"readonstart"`` ("Vom KNX Bus lesen"), or a
+    value this module has not needed to write so far ("Vorgabewert"/"Wert beibehalten")."""
+
+    def to_xml(self) -> bytes:
+        """Build the ``KnxDataPoint`` entity XML this datapoint would parse back into.
+
+        Exact inverse of ``GpaProject.knx_datapoints()`` for every field it reads, plus the
+        write-only fields above GPA's own export always carries. ``value_type_urn`` must be
+        set (GPA's own project-integrity check rejects an empty ``ValueTypeUrn``) unless
+        this datapoint has no group address at all (``read_ga is None and write_ga is
+        None``), matching a function's unbound slot.
+        """
+        bool_str = lambda b: "true" if b else "false"  # noqa: E731
+        fields = {
+            "LogicalName": self.logical_name,
+            "Enabled": bool_str(self.enabled),
+            "Visible": bool_str(self.visible),
+            "ValueTypeUrn": self.value_type_urn or "",
+            "ValueSubTypeUrn": self.value_sub_type_urn or "",
+            "DataPointTypeUrn": self.datapoint_type or "",
+            "ReadOperation": bool_str(self.read_operation),
+            "WriteOperation": bool_str(self.write_operation),
+            "EventOperation": bool_str(self.event_operation),
+            "ReadGroupAddress": "" if self.read_ga is None else str(self.read_ga),
+            "WriteGroupAddress": "" if self.write_ga is None else str(self.write_ga),
+            "DataTypeKnx": (self.dpt or "").split(" ", 1)[0] if self.dpt else "",
+            "DataTypeKnxString": self.dpt or "",
+            "SaveValue": bool_str(self.save_value),
+            "DefaultValueInit": self.default_value_init,
+            "PermitReadFromBus": bool_str(self.permit_read_from_bus),
+        }
+        body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:KnxDataPoint xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"{body}"
+            "</conf:KnxDataPoint>"
+        )
+        return xml.encode("utf-8")
+
+
+class DataPointView(_Model):
+    """A function (``ChannelView``)'s bound slot, e.g. "Auf-/Zu" of a blind channel.
+
+    Shared by reader and writer: ``datapoint_urn`` is empty for an unbound slot (no group
+    address assigned yet, matching GPA's own ``AssignmentType="Datapoint"`` channel with no
+    ``cv2kd`` association for that slot).
+    """
+
+    id: str
+    channelview_id: str
+    name: str
+    logical_name: str
+    datapoint_type_urn: str
+    datapoint_urn: str
+    index: int
+
+    def to_xml(self) -> bytes:
+        """Build the ``DataPointView`` entity XML this slot would parse back into."""
+        fields = {
+            "LogicalName": self.logical_name,
+            "DataPointTypeUrn": self.datapoint_type_urn,
+            "DataPointUrn": self.datapoint_urn,
+            "Index": str(self.index),
+        }
+        body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:DataPointView xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"{body}"
+            "</conf:DataPointView>"
+        )
+        return xml.encode("utf-8")
 
 
 def _simple_fields(root: etree._Element) -> dict[str, str]:
