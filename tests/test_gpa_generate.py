@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from lxml import etree
 
+import pygira.gpa.generate as generate_module
 from pygira.gpa import GpaProject, check_project
 from pygira.gpa.generate import (
     SlotBinding,
@@ -1000,3 +1001,33 @@ def test_remove_logic_page_rejects_unknown_id() -> None:
     p = GpaProject(_build())
     with pytest.raises(ValueError, match="not found"):
         remove_logic_page(p, "not-a-real-id")
+
+
+def test_add_logic_node_writes_a_real_file_container_id() -> None:
+    """An empty FileContainerId made a real upload load but fail to open its logic editor
+    at all ('Unable to find NodeMetaData', then a NullReferenceException), confirmed
+    2026-12-09 -- every node type this module can create must write the real id."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="FC")
+    node_id = add_logic_node(p, page_id, "LogicModule.Nodes.AndGate")
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "FC"]
+    (node,) = page.nodes
+    assert node.id == node_id
+    assert node.file_container_id == "c5a95153-da76-4e81-a1cf-30c2ce0ff162"
+
+
+def test_add_logic_node_rejects_type_with_no_known_file_container_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_FILE_CONTAINER_IDS currently covers every catalog type (so this path cannot be
+    reached with a real type today) -- guards against a future catalog addition being
+    used before its real FileContainerId is known."""
+    monkeypatch.delitem(
+        generate_module._FILE_CONTAINER_IDS,  # noqa: SLF001 - test-only patch
+        "LogicModule.Nodes.AndGate",
+    )
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="FC2")
+    with pytest.raises(ValueError, match="FileContainerId"):
+        add_logic_node(p, page_id, "LogicModule.Nodes.AndGate")

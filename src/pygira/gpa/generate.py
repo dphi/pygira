@@ -910,6 +910,67 @@ def _logic_folder(project: GpaProject) -> Entity:
     return folder
 
 
+# A LogicNode's own FileContainerId names the node package's filecontainer entity in
+# THIS project -- not the package's own GUID (catalog's package_id is a different value).
+# Confirmed stable across different real exports of the same GPA/device version (same id
+# for the same node type in two independently-exported .gpa files, 2026-12-09), so this is
+# safe to hardcode rather than re-derive per project. Left empty by add_logic_node before
+# this was found, a real upload loaded but could not open its logic editor at all
+# ("Unable to find NodeMetaData", NullReferenceException in LogicNodeViewModelFactory.Create)
+# -- confirmed the cause by comparing against a real export's own FileContainerId values,
+# which were never empty for any node. Collected from
+# "W16 Oben alle logikmodule - ohne Passwörter.gpa" (every node type in one sheet).
+_FILE_CONTAINER_IDS: dict[str, str] = {
+    "Gira.Logic.Consumption.Consumption": "13238c8a-0be5-4d68-bb4d-021bfcf69855",
+    "Gira.Logic.G1Nodes.DoorcomStateNode": "8f62f44b-15de-43fd-8501-9eb8a9fbca54",
+    "Gira.Logic.G1Nodes.NotificationNode": "8f62f44b-15de-43fd-8501-9eb8a9fbca54",
+    "Gira.Logic.MultiNodes.MultiCategories": "59db2edc-9862-4ce2-b671-9624743217dc",
+    "Gira.Logic.MultiNodes.MultiGroups": "59db2edc-9862-4ce2-b671-9624743217dc",
+    "Gira.Logic.MultiNodes.MultiInputs": "59db2edc-9862-4ce2-b671-9624743217dc",
+    "Gira.Logic.MultiNodes.MultiOutput": "59db2edc-9862-4ce2-b671-9624743217dc",
+    "Gira.Logic.MultiNodes.MultiValues": "59db2edc-9862-4ce2-b671-9624743217dc",
+    "Gira.Logic.NoteNodes.NoteNode": "f94050fd-501e-4aa0-8354-ed0dcfc8927e",
+    "LogicModule.Nodes.AlarmIndicator": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.AndGate": "c5a95153-da76-4e81-a1cf-30c2ce0ff162",
+    "LogicModule.Nodes.AnyToAny": "d9729da4-9d23-4eb9-8ac5-9bdb7dd693e5",
+    "LogicModule.Nodes.BasicArithmetic": "119a0491-278c-4aa6-b56b-00eb2842f7d4",
+    "LogicModule.Nodes.Blocker": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.ClockGenerator": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.Counter": "119a0491-278c-4aa6-b56b-00eb2842f7d4",
+    "LogicModule.Nodes.DatapointAction": "7a7ba708-912d-4cd6-8ddf-8a5ba661c2c0",
+    "LogicModule.Nodes.DatapointEvent": "bd152376-541e-4865-a3e4-ebdbf0d38fca",
+    "LogicModule.Nodes.DateTimeConverter": "d9729da4-9d23-4eb9-8ac5-9bdb7dd693e5",
+    "LogicModule.Nodes.Delay": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.Demultiplexer": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.EdgeDetector": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.Filter": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.HeaterCoolerController": "47a91f59-b4c0-49de-ab3c-7f591e3ff428",
+    "LogicModule.Nodes.HourMeter": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.Hysteresis": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.Multiplexer": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.NotGate": "c5a95153-da76-4e81-a1cf-30c2ce0ff162",
+    "LogicModule.Nodes.NumericCompare": "49f94a99-3167-47a3-a7fb-2ac67094c1f6",
+    "LogicModule.Nodes.OnOffDelay": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.OrGate": "c5a95153-da76-4e81-a1cf-30c2ce0ff162",
+    "LogicModule.Nodes.Oscillator": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.PIController": "47a91f59-b4c0-49de-ab3c-7f591e3ff428",
+    "LogicModule.Nodes.PIDController": "47a91f59-b4c0-49de-ab3c-7f591e3ff428",
+    "LogicModule.Nodes.RandomGenerator": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.RoomDividerController": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.SendByChange": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.SetResetNorLatch": "c5a95153-da76-4e81-a1cf-30c2ce0ff162",
+    "LogicModule.Nodes.Shading": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.ShadingBlinds": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.ShadingRollerShutters": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.ShortLongPressRecognizer": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.SolarAltitude": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.StairwayLighting": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.ValueGenerator": "57e4eeb4-87ed-41b5-a8b5-9a97b2046a8d",
+    "LogicModule.Nodes.Watchdog": "e8c19705-65d6-47c7-a2d9-7b5ac6313554",
+    "LogicModule.Nodes.XorGate": "c5a95153-da76-4e81-a1cf-30c2ce0ff162",
+}
+
+
 def _set_member_and_index(project: GpaProject, path: str, data: bytes) -> Entity:
     """``set_member`` plus an immediate in-memory parse.
 
@@ -1042,6 +1103,14 @@ def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node;
         msg = f"logic page {page_id} not found"
         raise ValueError(msg)
     spec = _node_spec(catalog or load_catalog(), node_type)
+    if node_type not in _FILE_CONTAINER_IDS:
+        msg = (
+            f"{node_type!r} has no known FileContainerId; a node with an empty one failed "
+            "to open on a real device ('Unable to find NodeMetaData', then a "
+            "NullReferenceException in the logic editor, 2026-12-09) -- add it to "
+            "_FILE_CONTAINER_IDS from a real export before using this type"
+        )
+        raise ValueError(msg)
     params = params or {}
     list_counts = list_counts or {}
 
@@ -1084,7 +1153,7 @@ def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node;
         "<conf:Category />"
         f"<conf:NodeName>{spec.name}</conf:NodeName>"
         f"<conf:Version>{spec.version}</conf:Version>"
-        "<conf:FileContainerId></conf:FileContainerId>"
+        f"<conf:FileContainerId>{_FILE_CONTAINER_IDS.get(node_type, '')}</conf:FileContainerId>"
         f"<conf:Location><conf:X>{x}</conf:X><conf:Y>{y}</conf:Y></conf:Location>"
         f"<conf:Inputs>{render(inputs)}</conf:Inputs>"
         f"<conf:Outputs>{render(outputs)}</conf:Outputs>"
