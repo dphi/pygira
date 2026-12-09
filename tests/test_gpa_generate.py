@@ -1049,3 +1049,56 @@ def test_onoffdelay_restart_not_required_when_hasrestart_is_no() -> None:
     ]
     assert not [f for f in gated_findings if "Restart" in f.message]
     assert not [f for f in gated_findings if "Reinitialize" in f.message]
+
+
+def test_onoffdelay_omits_non_applicable_ports_from_xml() -> None:
+    """Writing Restart/Reinitialize/DeactivateValue/ActivateValue into the XML while their
+    gate does not hold crashed GPA's own parser with 'Configuration has non-applicable
+    members', confirmed from a real upload, 2026-12-10 -- they must not appear at all,
+    not just be left unwired."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Omit")
+    add_logic_node(p, page_id, "LogicModule.Nodes.OnOffDelay")
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Omit"]
+    (node,) = page.nodes
+    port_names = {p_.name for p_ in node.inputs}
+    assert "Restart" not in port_names
+    assert "Reinitialize" not in port_names
+    assert "DeactivateValue" not in port_names
+    assert "ActivateValue" not in port_names
+    # HasRestart/HasReinitialize/DeactivateAction/ActivateAction themselves are always
+    # present -- they are the gates, never gated themselves.
+    assert "HasRestart" in port_names
+    assert "DeactivateAction" in port_names
+
+
+def test_onoffdelay_includes_restart_when_hasrestart_is_yes() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Include")
+    add_logic_node(
+        p, page_id, "LogicModule.Nodes.OnOffDelay", params={"HasRestart": "Yes"}
+    )
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Include"]
+    (node,) = page.nodes
+    port_names = {p_.name for p_ in node.inputs}
+    assert "Restart" in port_names
+    assert "Reinitialize" not in port_names  # HasReinitialize left at default "No"
+
+
+def test_connecting_to_a_gated_absent_port_is_caught_by_check_project() -> None:
+    """connect_logic_nodes itself does not validate port existence (documented, matches
+    its own type-compatibility stance) -- check_project's existing logic.conn-port rule
+    catches it after the fact, since the port is genuinely absent from the written XML."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="GateCheck")
+    n1 = add_logic_node(p, page_id, "LogicModule.Nodes.ValueGenerator")
+    n2 = add_logic_node(p, page_id, "LogicModule.Nodes.OnOffDelay")
+    q = GpaProject(p.to_bytes())
+    connect_logic_nodes(q, page_id, from_node=n1, from_port="Output", to_node=n2, to_port="Restart")
+    r = GpaProject(q.to_bytes())
+    findings = check_project(r)
+    port_errors = [f for f in findings if f.page == "GateCheck" and f.rule == "logic.conn-port"]
+    assert len(port_errors) == 1
+    assert "Restart" in port_errors[0].message
