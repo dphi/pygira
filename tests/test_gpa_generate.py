@@ -1031,3 +1031,21 @@ def test_add_logic_node_rejects_type_with_no_known_file_container_id(
     page_id = add_logic_page(p, device_id="d1", name="FC2")
     with pytest.raises(ValueError, match="FileContainerId"):
         add_logic_node(p, page_id, "LogicModule.Nodes.AndGate")
+
+
+def test_onoffdelay_restart_not_required_when_hasrestart_is_no() -> None:
+    """Restart/Reinitialize only exist in GPA's own runtime port list when
+    HasRestart/HasReinitialize is 'Yes' (CreateRestartAndReinitializeInputs) -- left at
+    the real default 'No', check_project must not demand a wire for either, confirmed by
+    a real device opening such a sheet without complaint while the wired version (with
+    HasRestart='Yes') hit a PortNotFoundException building the connection, 2026-12-10."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Gated")
+    add_logic_node(p, page_id, "LogicModule.Nodes.OnOffDelay")
+    q = GpaProject(p.to_bytes())
+    findings = check_project(q)
+    gated_findings = [
+        f for f in findings if f.page == "Gated" and f.node == "On/off delay"
+    ]
+    assert not [f for f in gated_findings if "Restart" in f.message]
+    assert not [f for f in gated_findings if "Reinitialize" in f.message]
