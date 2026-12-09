@@ -562,6 +562,19 @@ class GpaProject:
             entity_id=el.get("EntityId"),
         )
 
+    def logic_node(self, e: Entity) -> LogicNode:
+        """Parse one ``Entity`` of kind ``logicnodes`` into its ``LogicNode`` model.
+
+        Public counterpart to ``logic_pages()`` for a single already-looked-up node (e.g.
+        via ``by_id``), used by the writer (``generate.py``) to load-modify-save a node
+        through the shared model instead of raw lxml mutation. ``page_id`` is recovered
+        from the node's own path (``.../logicpages/$<page_id>/logicnodes/$<node_id>.xml``),
+        the same folder convention ``logic_pages()`` relies on.
+        """
+        match = _ID.search(PurePosixPath(e.path).parent.parent.name)
+        page_id = match.group(1) if match else ""
+        return self._node(e, page_id)
+
     def _node(self, e: Entity, page_id: str) -> LogicNode:
         def ports(tag: str) -> tuple[LogicPort, ...]:
             return tuple(
