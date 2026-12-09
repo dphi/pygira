@@ -468,6 +468,28 @@ If an upload does fail with "Access to the path ... is denied", the device itsel
 back safely ("Previous configuration successfully loaded" in the error body) — nothing is
 lost, but the fix is a fresh export and a full rebuild on it, not a retry of the same bytes.
 
+## Never trust the catalog's enum/complex-type defaults
+
+`gpa_list_logic_node_types`' `default` field is scraped from decompiled source and, for a
+real fraction of enum/complex-typed ports, is an unresolved source expression, not the
+real runtime value -- confirmed by two real upload failures, 2026-12-09:
+
+- `OnOffDelay`/`Delay`/`ClockGenerator`/`Oscillator`/etc.'s `HasRestart`/
+  `HasReinitialize`/`DeactivateAction`/`ActivateAction` show a broken default like
+  `"YesNoEnum.AllowedValues"`. If you wire the matching `Restart`/`Reinitialize` port to
+  anything, you MUST also set `HasRestart`/`HasReinitialize` to the literal string
+  `"Yes"` yourself -- leaving the broken default in place left the port null on the real
+  device and crashed GPA's own logic editor on open.
+- `NumericCompare.Operator`'s real allowed values are the literal strings `"=="`, `"<"`,
+  `"<="`, `">"`, `">="` -- not `"GreaterEqual"`, `"LessThan"`, or any spelled-out name.
+  Passing an invalid one is accepted silently by `gpa_add_logic_node`/`gpa_check` (no
+  enum-allowed-values validation exists yet) and only fails on the real device.
+
+If a node you are using has an enum/complex-typed parameter, assume its catalog `default`
+is wrong until you confirm otherwise against `docs/gpa-source-analysis.md` or the node's
+own decompiled source -- never leave it at the default when the node's behaviour actually
+depends on that value.
+
 ## Common mistakes this server is built to catch
 
 - **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are

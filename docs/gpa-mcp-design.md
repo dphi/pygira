@@ -124,6 +124,34 @@ agreeing with itself and by a successful real-device upload (`w16oben-x1`,
 which is strong evidence the shape is right, but the GPA desktop UI has not been opened on
 this file to visually confirm the converter nodes render and behave as expected.
 
+## A real-device lesson: the catalog's `default` values are not trustworthy
+
+`pygira.gpa.catalog`'s `PortSpec.default` comes from a regex scrape of decompiled C#
+source (`scripts/gpa_extract_nodes.py`) and, for a real but meaningful fraction of enum-
+and complex-typed ports, the regex captured an **unresolved source expression** instead of
+the actual runtime value — e.g. `"YesNoEnum.AllowedValues"` (a helper's *allowed values
+list*, not its default), `"DeactivateOption.AllowedDeactivationActionOptions"`,
+`"string.Empty"`, `"TimeSpan.FromMinutes(120.0)"`, `"MultiBase.DefaultIconNumber"`. A real
+upload that relied on one of these (`OnOffDelay.HasRestart` defaulting to this broken
+string instead of a resolved value) crashed GPA's own logic editor with a
+`NullReferenceException` on open — confirmed from the device's own GPA client log,
+2026-12-09. `check_project` has no enum-allowed-values validation at all right now, so it
+did not catch this either.
+
+**Always pass an explicit value for `HasRestart`/`HasReinitialize`/`DeactivateAction`/
+`ActivateAction`/any enum-typed parameter a node actually uses** — never rely on the
+catalog's `default` for these. The confirmed real allowed values found so far:
+`YesNoEnum`: `"Yes"`/`"No"` (`NodeHelperExtensions.cs`); `NumericCompare.Operator`:
+`"=="`, `"<"`, `"<="`, `">"`, `">="` (`NumericCompare.cs` -- not `"GreaterEqual"` or any
+other spelled-out name, confirmed as a second real upload failure, 2026-12-09).
+
+**`HasRestart`/`HasReinitialize` must be `"Yes"` whenever the matching `Restart`/
+`Reinitialize` port is wired to anything.** `"Yes"` is what actually creates that port at
+all (`CreateRestartAndReinitializeInputs` in the decompiled source sets
+`self.Restart = ... IsNewValue.Equals("Yes") ? CreateValueObject(...) : null`); wiring
+`Restart` while leaving `HasRestart` at an unresolved/wrong value leaves the port null on
+the device side even though the local XML round-trips fine through `check_project`.
+
 ## A real-device lesson: rebuild from a fresh export, every time
 
 `import_project` failed once with HTTP 500 ("Access to the path ... is denied") on a
