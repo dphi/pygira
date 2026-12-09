@@ -54,21 +54,6 @@ PORT_TYPE_BASE: dict[str, str | None] = {
 _UUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 _LEGACY_IO = {"LogicModule.Nodes.DatapointEvent", "LogicModule.Nodes.DatapointAction"}
 
-# A port whose real existence depends on a sibling "HasXxx" parameter: GPA's decompiled
-# CreateRestartAndReinitializeInputs only creates Restart/Reinitialize at all when
-# HasRestart/HasReinitialize is "Yes" -- the catalog's own [Input(IsRequired = true)]
-# attribute on Restart/Reinitialize is static (always true in the decompiled source),
-# but the port does not exist in GPA's own runtime port list when the gate is "No", so
-# ValidatePortsInternal never iterates it and never flags it missing. Confirmed from a
-# real upload: with HasRestart/HasReinitialize left at "No" and Restart/Reinitialize
-# unwired, GPA opened the sheet without complaint; wiring them while HasRestart="Yes"
-# instead hit a PortNotFoundException building the connection (2026-12-10) -- that shape
-# is not reproduced here since no real export confirms what XML it actually needs.
-_GATED_PORTS: dict[str, str] = {
-    "Restart": "HasRestart",
-    "Reinitialize": "HasReinitialize",
-}
-
 
 class Finding(BaseModel):
     """One problem found in a project."""
@@ -181,16 +166,13 @@ class _Checker:
         legacy = node.type in _LEGACY_IO
         wired_in = {c.to_port for c in page.connections if c.to_node == node.id}
         wired_out = {c.from_port for c in page.connections if c.from_node == node.id}
-        gate_values = {
-            p.name: (p.value or "") for p in node.inputs if p.name in _GATED_PORTS.values()
-        }
+        port_values = {p.name: (p.value or "") for p in node.inputs}
         for p in node.inputs:
             ps = spec.port(p.name) if spec else None
             required = bool(ps and ps.required) or legacy
-            gate = _GATED_PORTS.get(p.name)
-            if gate is not None and gate_values.get(gate) != "Yes":
-                # The port does not exist in GPA's own runtime port list when its gate is
-                # not "Yes" -- skip it entirely, matching ValidatePortsInternal never
+            if spec is not None and not spec.gate_satisfied(p.name, port_values):
+                # The port does not exist in GPA's own runtime port list when its gate
+                # does not hold -- skip it entirely, matching ValidatePortsInternal never
                 # seeing it.
                 continue
             if p.is_input and p.name not in wired_in and p.is_visible:

@@ -1055,19 +1055,6 @@ def _port_xml(port: PortSpec, *, value: str | None, is_null: bool, entity_id: st
 
 _DEFAULT_LIST_COUNT = 2
 
-# A port that only exists in GPA's own runtime port list once a sibling gate port has a
-# particular value -- writing it into the saved XML when the gate does not hold crashes
-# GPA's own parser with "Configuration has non-applicable members", confirmed from a real
-# upload, 2026-12-10 (LogicNodeParser.ApplyNodeConfiguration/NodeReflectionData.
-# ApplyConfiguration in the decompiled source). Each entry: gated port name -> (gate port
-# name, set of gate values that make the gated port exist).
-_GATED_INPUT_PORTS: dict[str, tuple[str, frozenset[str]]] = {
-    "Restart": ("HasRestart", frozenset({"Yes"})),
-    "Reinitialize": ("HasReinitialize", frozenset({"Yes"})),
-    "DeactivateValue": ("DeactivateAction", frozenset({"AbortAndSend", "PauseAndSend"})),
-    "ActivateValue": ("ActivateAction", frozenset({"True", "true"})),
-}
-
 
 def _count_param_name(spec: NodeSpec, list_prefix: str) -> str | None:
     """Return the ``...Count`` parameter name that sizes a list port, if any.
@@ -1144,21 +1131,10 @@ def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node;
             )
         return [(port, f"{port.list_prefix}{i}") for i in range(1, count + 1)]
 
-    def is_gate_satisfied(port_name: str) -> bool:
-        gate = _GATED_INPUT_PORTS.get(port_name)
-        if gate is None:
-            return True
-        gate_port_name, allowed = gate
-        gate_value = params.get(gate_port_name)
-        if gate_value is None:
-            gate_spec = spec.port(gate_port_name)
-            gate_value = gate_spec.default if gate_spec else None
-        return gate_value in allowed
-
     def render(ports: list[PortSpec]) -> str:
         out = []
         for port in ports:
-            if not is_gate_satisfied(port.name):
+            if not spec.gate_satisfied(port.name, params):
                 # Not applicable with the current gate value -- omitting it entirely
                 # matches GPA's own runtime port list, which never creates it either.
                 continue
