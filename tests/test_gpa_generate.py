@@ -20,6 +20,7 @@ from pygira.gpa.generate import (
     remove_logic_node,
     remove_room,
     room_functions,
+    set_converter_source,
     set_logic_node_param,
     update_function,
     update_room,
@@ -899,3 +900,79 @@ def test_add_knx_datapoint_is_visible_to_bind_logic_node_datapoint_in_the_same_c
     (node,) = page.nodes
     port = next(p_ for p_ in node.inputs if p_.name == "datapoint")
     assert port.entity_id == kdp_id
+
+
+def test_set_converter_source_tags_previous_node_and_resolves_type() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Conv")
+    src = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointEvent")
+    conv = add_logic_node(p, page_id, "LogicModule.Nodes.AnyToAny")
+    set_converter_source(p, conv, src, "Output", resolved_type="BINARY")
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Conv"]
+    conv_node = next(n for n in page.nodes if n.id == conv)
+    assert conv_node.previous_node == src
+    assert conv_node.port_name == "Output"
+    (conv_in,) = conv_node.inputs
+    (conv_out,) = conv_node.outputs
+    assert conv_in.port_type == "BINARY"
+    assert conv_out.port_type == "BINARY"
+
+
+def test_set_converter_source_rejects_non_converter_type() -> None:
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Conv2")
+    src = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointEvent")
+    not_a_converter = add_logic_node(p, page_id, "LogicModule.Nodes.AndGate")
+    with pytest.raises(ValueError, match="not a converter"):
+        set_converter_source(p, not_a_converter, src, "Output")
+
+
+def test_any_output_through_converter_feeds_typed_input_without_conn_type_error() -> None:
+    """A DatapointEvent's ANY output cannot be wired directly into a typed input (GPA's
+    own LogicEditorValidator.CheckConnectionTypes rejects it) -- a converter tagged with
+    PreviousNode/PortName and a resolved_type is what GPA inserts for this case
+    (LogicEditorValidator.TraverseConverters). The connection itself still runs straight
+    from the real source to the real destination; the converter carries no wire at all."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="ConvWire")
+    src = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointEvent")
+    conv = add_logic_node(p, page_id, "LogicModule.Nodes.AnyToAny")
+    dst = add_logic_node(p, page_id, "LogicModule.Nodes.NotGate")
+    connect_logic_nodes(p, page_id, from_node=src, from_port="Output", to_node=dst, to_port="Input")
+    set_converter_source(p, conv, src, "Output", resolved_type="BINARY")
+    q = GpaProject(p.to_bytes())
+    findings = check_project(q)
+    conn_type_errors = [f for f in findings if f.page == "ConvWire" and f.rule == "logic.conn-type"]
+    assert conn_type_errors == []
+
+
+def test_any_output_without_converter_still_fails_conn_type() -> None:
+    """Confirms the fix is specific to a tagged converter, not a blanket ANY exemption:
+    wiring DatapointEvent.Output directly into a BINARY input, with no converter at all,
+    is still correctly rejected."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="NoConv")
+    src = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointEvent")
+    dst = add_logic_node(p, page_id, "LogicModule.Nodes.NotGate")
+    connect_logic_nodes(p, page_id, from_node=src, from_port="Output", to_node=dst, to_port="Input")
+    q = GpaProject(p.to_bytes())
+    findings = check_project(q)
+    conn_type_errors = [f for f in findings if f.page == "NoConv" and f.rule == "logic.conn-type"]
+    assert len(conn_type_errors) == 1
+
+
+def test_converter_nodes_own_ports_are_exempt_from_port_unconnected() -> None:
+    """LogicEditorValidator.ValidatePortsInternal returns immediately for a converter node
+    -- its own Input/Output are never wired (resolved via PreviousNode/PortName instead),
+    so they must not be flagged as unconnected the way an ordinary node's required port
+    would be."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="ConvPorts")
+    src = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointEvent")
+    conv = add_logic_node(p, page_id, "LogicModule.Nodes.AnyToAny")
+    set_converter_source(p, conv, src, "Output", resolved_type="BINARY")
+    q = GpaProject(p.to_bytes())
+    findings = check_project(q)
+    converter_findings = [f for f in findings if f.page == "ConvPorts" and f.node == "Type converter"]
+    assert converter_findings == []

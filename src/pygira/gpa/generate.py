@@ -1403,6 +1403,69 @@ def build_logic_sheet(  # noqa: C901, PLR0912, PLR0913 - one assembly function; 
     return {"page_id": page_id, "node_ids": node_ids, "connection_ids": connection_ids}
 
 
+def set_converter_source(  # noqa: PLR0913 - one function's full keyword surface; see add_function
+    project: GpaProject,
+    converter_node_id: str,
+    source_node_id: str,
+    source_port: str,
+    *,
+    resolved_type: str | None = None,
+    catalog: NodeCatalog | None = None,
+) -> None:
+    """Tag a converter node (e.g. ``AnyToAny``/"Typ-Konverter") with the port it converts.
+
+    GPA resolves a converter's actual input type by its ``PreviousNode``/``PortName``
+    fields, not by a normal ``LogicConnection`` wire -- confirmed from
+    ``LogicEditorValidator.TraverseConverters`` in GPA's own decompiled source (builds a
+    ``(PreviousNode, PortName) -> converter`` map straight from these two fields, not from
+    the connection list; see ``docs/gpa-source-analysis.md``). This is the one place in
+    this module where a node's input is NOT set via ``connect_logic_nodes``.
+
+    Needed because an ``ANY``-typed output (every ``DatapointEvent``/``DatapointAction``
+    port, since the real datapoint type is only known once bound) cannot be wired directly
+    into a strictly-typed input (e.g. ``DateTimeConverter.Input``, type ``DATE``) --
+    ``check_project``'s ``logic.conn-type`` rule (and GPA's own validator) rejects that.
+    A converter node placed between them, tagged this way, is what GPA itself inserts for
+    this case.
+
+    The real GPA editor also runs live type inference across the whole graph on every
+    edit (``TypeInferenceHelper.CalculateEffectivePortType`` in the decompiled source) and
+    bakes the result into each port's own ``EffectivePortType``/``MinimalPortType``
+    attributes -- a converter's ports are NOT left as the catalog's literal ``ANY`` once
+    GPA has resolved them against their real neighbours. This module has no equivalent
+    inference pass, so pass ``resolved_type`` (e.g. ``"BINARY"``, matching the type of the
+    destination this converter is actually feeding) to write both attributes on the
+    converter's own ``Input``/``Output`` ports directly; omit it to leave them ``ANY``,
+    which will still fail ``check_project``'s ``logic.conn-type`` rule exactly as an
+    unresolved ``ANY`` would in real GPA.
+
+    Still wire the converter's own ``Output`` to the real destination with
+    ``connect_logic_nodes`` as usual -- only the converter's *input* side is set by this
+    function, not its output.
+
+    Raises ``ValueError`` if ``converter_node_id`` is not a known node, or its catalog
+    type is not marked ``is_converter``.
+    """
+    node = _logic_node_entity(project, converter_node_id)
+    spec = _node_spec(catalog or load_catalog(), node.get("Type") or "")
+    if not spec.is_converter:
+        msg = f"{spec.type} is not a converter node (is_converter=False in the catalog)"
+        raise ValueError(msg)
+    for child in node.element:
+        if isinstance(child.tag, str) and _local(child.tag) == "PreviousNode":
+            child.text = source_node_id
+        elif isinstance(child.tag, str) and _local(child.tag) == "PortName":
+            child.text = source_port
+    if resolved_type is not None:
+        for box in node.element:
+            if not isinstance(box.tag, str) or _local(box.tag) not in ("Inputs", "Outputs"):
+                continue
+            for p in box:
+                p.set("EffectivePortType", resolved_type)
+                p.set("MinimalPortType", resolved_type)
+    _save_node(project, node)
+
+
 def remove_logic_node(project: GpaProject, node_id: str) -> None:
     """Remove a logic node and every connection touching one of its ports.
 
@@ -1433,6 +1496,7 @@ __all__ = [
     "remove_logic_node",
     "remove_room",
     "room_functions",
+    "set_converter_source",
     "set_logic_node_param",
     "update_function",
     "update_room",
