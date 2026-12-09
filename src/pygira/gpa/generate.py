@@ -803,6 +803,71 @@ def remove_function(project: GpaProject, channelview_id: str) -> None:  # noqa: 
     project.remove_member(cv.path)
 
 
+def add_knx_datapoint(  # noqa: PLR0913 - one function covers both read and write shapes
+    project: GpaProject,
+    *,
+    name: str,
+    datapoint_type_urn: str,
+    read_ga: int | None = None,
+    write_ga: int | None = None,
+    dpt_knx: str = "",
+) -> str:
+    """Add a standalone ``KnxDataPoint`` with no function/``DataPointView`` attached.
+
+    For binding a group address into a logic sheet (via ``bind_logic_node_datapoint``)
+    when no existing function already created a ``KnxDataPoint`` for it -- e.g. a KNX
+    system object like "Uhrzeit" (``de.gira.schema.datapoints.Time``, DPST-10-1) that
+    nothing in the project reads from yet. Unlike ``add_function``'s own KnxDataPoints,
+    this one has no ``DataPointView``/``cv2kd`` association, so it will not show up
+    anywhere in GPA's "Gebäude und Geräte" room/trade UI -- it exists purely to be read by
+    logic nodes, the same way a function's own slot KnxDataPoints are, just without a
+    visible function wrapped around it.
+
+    At least one of ``read_ga``/``write_ga`` must be given. Returns the new KnxDataPoint's
+    entity id.
+    """
+    if read_ga is None and write_ga is None:
+        msg = "add_knx_datapoint needs at least one of read_ga/write_ga"
+        raise ValueError(msg)
+    value_types = VALUE_TYPE_URNS.get(datapoint_type_urn)
+    if value_types is None:
+        msg = f"no ValueTypeUrn mapping for {datapoint_type_urn}; add it to VALUE_TYPE_URNS"
+        raise ValueError(msg)
+    value_type_urn, value_subtype_urn = value_types
+    ga_channel = _knx_ga_channel(project)
+    kdp_id = _new_id()
+    kdp_path = f"{ga_channel.path.removesuffix('.xml')}/knxdatapoints/${kdp_id}"
+    dpt_code = dpt_knx.split(" ", 1)[0] if dpt_knx else ""
+    _set_member_and_index(
+        project,
+        f"{kdp_path}.xml",
+        _entity_xml(
+            "KnxDataPoint",
+            kdp_id,
+            name,
+            {
+                "LogicalName": name.replace(" ", ""),
+                "Enabled": "true",
+                "Visible": "true",
+                "ValueTypeUrn": value_type_urn,
+                "ValueSubTypeUrn": value_subtype_urn,
+                "DataPointTypeUrn": datapoint_type_urn,
+                "ReadOperation": "true" if read_ga is not None else "false",
+                "WriteOperation": "true" if write_ga is not None else "false",
+                "EventOperation": "true" if read_ga is not None else "false",
+                "ReadGroupAddress": str(read_ga) if read_ga is not None else "",
+                "WriteGroupAddress": str(write_ga) if write_ga is not None else "",
+                "DataTypeKnx": dpt_code,
+                "DataTypeKnxString": dpt_knx,
+                "SaveValue": "false",
+                "DefaultValueInit": "readonstart" if read_ga is not None else "none",
+                "PermitReadFromBus": "true" if read_ga is not None else "false",
+            },
+        ),
+    )
+    return kdp_id
+
+
 # -- logic pages, nodes and connections -------------------------------------------------
 #
 # A logic sheet is a ``Logicpage`` entity holding ``LogicNode`` children (one XML file
@@ -1356,6 +1421,7 @@ def remove_logic_node(project: GpaProject, node_id: str) -> None:
 __all__ = [
     "SlotBinding",
     "add_function",
+    "add_knx_datapoint",
     "add_logic_node",
     "add_logic_page",
     "add_room",

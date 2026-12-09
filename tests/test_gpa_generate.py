@@ -8,6 +8,7 @@ from pygira.gpa import GpaProject, check_project
 from pygira.gpa.generate import (
     SlotBinding,
     add_function,
+    add_knx_datapoint,
     add_logic_node,
     add_logic_page,
     add_room,
@@ -835,3 +836,66 @@ def test_build_logic_sheet_rejects_connection_to_unknown_key() -> None:
             nodes={"n1": {"type": "LogicModule.Nodes.NotGate"}},
             connections=[{"from": "n1", "from_port": "Output", "to": "missing", "to_port": "Input"}],
         )
+
+
+def test_add_knx_datapoint_roundtrips_without_a_function() -> None:
+    p = GpaProject(_build())
+    kdp_id = add_knx_datapoint(
+        p,
+        name="Uhrzeit",
+        datapoint_type_urn="de.gira.schema.datapoints.Time",
+        read_ga=2306,
+        dpt_knx="10.001 DPT_TimeOfDay",
+    )
+    q = GpaProject(p.to_bytes())
+    (dp,) = [d for d in q.knx_datapoints() if d.id == kdp_id]
+    uhrzeit_ga = 2306
+    assert dp.name == "Uhrzeit"
+    assert dp.read_ga == uhrzeit_ga
+    assert dp.write_ga is None
+    assert dp.dpt == "10.001"
+    kdp_entity = next(e for e in q.entities.values() if e.kind == "knxdatapoints" and e.id == kdp_id)
+    assert kdp_entity.get("ValueTypeUrn") == "de.gira.schema.valuetypes.Time"
+    assert kdp_entity.get("PermitReadFromBus") == "true"
+    # No DataPointView/cv2kd exists for it -- it is not attached to any function.
+    assert not q.assocs_of(kdp_id, "cv2kd")
+
+
+def test_add_knx_datapoint_write_only() -> None:
+    p = GpaProject(_build())
+    kdp_id = add_knx_datapoint(
+        p,
+        name="Zentral Bewegen",
+        datapoint_type_urn="de.gira.schema.datapoints.Switch",
+        write_ga=1024,
+        dpt_knx="1.008 DPT_UpDown",
+    )
+    q = GpaProject(p.to_bytes())
+    (dp,) = [d for d in q.knx_datapoints() if d.id == kdp_id]
+    zentral_bewegen_ga = 1024
+    assert dp.write_ga == zentral_bewegen_ga
+    assert dp.read_ga is None
+
+
+def test_add_knx_datapoint_requires_at_least_one_ga() -> None:
+    p = GpaProject(_build())
+    with pytest.raises(ValueError, match="read_ga/write_ga"):
+        add_knx_datapoint(p, name="X", datapoint_type_urn="de.gira.schema.datapoints.Time")
+
+
+def test_add_knx_datapoint_is_visible_to_bind_logic_node_datapoint_in_the_same_call() -> None:
+    """_set_member_and_index means a caller never needs to re-open between creating the
+    KnxDataPoint and binding a logic node port to it, matching build_logic_sheet's own
+    single-call contract."""
+    p = GpaProject(_build())
+    kdp_id = add_knx_datapoint(
+        p, name="Uhrzeit", datapoint_type_urn="de.gira.schema.datapoints.Time", read_ga=2306
+    )
+    page_id = add_logic_page(p, device_id="d1", name="Zeit")
+    node_id = add_logic_node(p, page_id, "LogicModule.Nodes.DatapointAction")
+    bind_logic_node_datapoint(p, node_id, "datapoint", kdp_id)
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Zeit"]
+    (node,) = page.nodes
+    port = next(p_ for p_ in node.inputs if p_.name == "datapoint")
+    assert port.entity_id == kdp_id
