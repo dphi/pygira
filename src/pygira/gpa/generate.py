@@ -34,6 +34,16 @@ explicit room/trade id, ``add_function`` has no way to know where to place the f
 both are now required arguments.
 
 This module only adds new entities; it never edits or removes anything existing.
+
+Logic sheets (``add_logic_page``, ``add_logic_node``, ``connect_logic_nodes``,
+``bind_logic_node_datapoint``, ``set_converter_source``, ``build_logic_sheet``) are the
+exception to "only adds": ``set_logic_node_param``/``set_converter_source`` edit an
+existing node's own XML in place, and ``remove_logic_node``/``remove_function``/
+``remove_room`` remove entities the caller named by id. Before writing a sheet with a
+``DatapointEvent``/``DatapointAction`` node (``ANY``-typed ports) feeding anything
+strictly-typed, read ``docs/gpa-mcp-design.md``'s "Logic sheets and the converter problem"
+section first -- a direct wire there is rejected by both GPA and ``check_project``; the fix
+needs a tagged ``AnyToAny`` converter via ``set_converter_source``, not a connection.
 """
 
 from __future__ import annotations

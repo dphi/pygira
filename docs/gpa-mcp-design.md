@@ -30,9 +30,21 @@ server restarts should `gpa_save_file` to a path it can `gpa_open_file` again la
 - `gpa_check` — runs `check_project()`, the same rule set GPA's own "Prüfung" toolbar button
   triggers (confirmed by reading GPA's decompiled `ValidationStepFactory` /
   `ProjectIntegrityStepFactory`, see `pygira gpa check`'s own module docstring).
-- `gpa_add_room(parent_id, name, subtype, icon_id)` / `gpa_add_function(channel_type_urn,
-  name, room_id, trade_id, bindings)` / `gpa_remove_function(channelview_id)` — the editing
-  tools, thin wrappers over `generate.add_room` / `add_function` / `remove_function`.
+- `gpa_add_room(parent_id, name, subtype, icon_id)` / `gpa_update_room` / `gpa_remove_room` /
+  `gpa_add_function(channel_type_urn, name, room_id, trade_id, bindings)` /
+  `gpa_update_function` / `gpa_remove_function(channelview_id)` / `gpa_room_functions` — full
+  CRUD on rooms and functions, thin wrappers over the matching `generate.py` functions.
+- `gpa_build_logic_sheet(device_id, name, nodes, connections, auto_layout)` — build a whole
+  logic sheet (page + nodes + wires) in one call, nodes keyed by a caller-chosen name
+  resolved to real ids internally; the one-call alternative to the six tools below.
+- `gpa_add_logic_page` / `gpa_list_logic_pages` / `gpa_list_logic_node_types` /
+  `gpa_add_logic_node` / `gpa_set_logic_node_param` / `gpa_bind_logic_node_datapoint` /
+  `gpa_connect_logic_nodes` / `gpa_remove_logic_node` / `gpa_list_logic_nodes` — the
+  step-by-step logic-sheet tools `gpa_build_logic_sheet` is built from. See "Logic sheets
+  and the converter problem" below — an `ANY`-typed port (every `DatapointEvent`/
+  `DatapointAction`) needs a tagged `AnyToAny` converter node, not a direct wire, before it
+  can feed a strictly-typed input; this is the single hardest-to-get-right part of this
+  tool surface.
 - `gpa_save_file(path)` — write the current in-memory project to a path. Never the source
   path implicitly; the caller always states where to write.
 - `gpa_preview_upload(host, allow_different_source)` / `gpa_upload_to_x1(host, username,
@@ -69,6 +81,65 @@ time of writing); an unknown URN raises `InvalidInputError` listing the known on
 See `docs/gpa-mcp-usage.md` for worked examples of good usage, the common mistakes the server
 is built to catch, and what a rejected preview/upload looks like and why.
 
+## Logic sheets and the converter problem
+
+A logic node's port carries a static type from `pygira.gpa.catalog` (e.g. `BINARY`, `DATE`,
+`DATAPOINT`) — except `DatapointEvent`/`DatapointAction`, whose `Output`/`Input` port is
+`ANY`, since the real datapoint type is only known once a group address is bound. GPA's own
+`LogicEditorValidator.CheckConnectionTypes` (decompiled, see `docs/gpa-source-analysis.md`)
+rejects a direct wire from an `ANY` output into a strictly-typed input (e.g.
+`DateTimeConverter.Input`, type `DATE`) — this is a real GPA rule `check_project` now copies
+faithfully, not a bug to route around.
+
+The fix GPA itself uses is a converter node (`LogicModule.Nodes.AnyToAny`, "Typ-Konverter" in
+the UI, `is_converter=true` in the catalog) placed between the two — but **not wired** via a
+normal `LogicConnection`. GPA resolves a converter's real input by two fields on the
+converter's own XML, `PreviousNode`/`PortName`, naming the source node+port it converts;
+`LogicEditorValidator.TraverseConverters` walks this chain to resolve the type, and the
+connection in `page.connections` still runs directly from the true source to the true
+destination — the converter is never an extra hop in the wire graph.
+
+`generate.set_converter_source(project, converter_node_id, source_node_id, source_port,
+resolved_type=...)` sets exactly these two fields, plus (optionally) bakes `resolved_type`
+(e.g. `"BINARY"`) into the converter's own `EffectivePortType`/`MinimalPortType`. That last
+part stands in for something this project has no equivalent of: real GPA runs live,
+bidirectional type inference across the whole graph on every edit
+(`TypeInferenceHelper.CalculateEffectivePortType`, decompiled) and bakes the *resolved*
+concrete type into each port it touches — a converter's ports are never left as the
+catalog's literal `ANY` once GPA has resolved them against their real neighbours. Passing
+`resolved_type` by hand is how this project gets the same saved-XML shape without that
+inference pass.
+
+`check_project` knows about this: `_traverse_converters` (in `check.py`) copies
+`TraverseConverters`, and a converter node's own ports are exempt from the usual
+port-unconnected/port-null checks (`node.IsConverter` returns immediately in GPA's own
+`ValidatePortsInternal`) — a converter's `Input`/`Output` are *supposed* to look unwired;
+they are resolved via the two tagging fields, never via a wire.
+
+**Status: built but unverified against real GPA.** No real GPA export with a converter
+node existed to check the XML shape against when this was built (2026-12-08); it was
+derived entirely from the decompiled validator source, then confirmed only by `check_project`
+agreeing with itself and by a successful real-device upload (`w16oben-x1`,
+`firmware/W16 Oben - Jalousien Automatik.gpa`, 2026-12-09) — the device accepted the project,
+which is strong evidence the shape is right, but the GPA desktop UI has not been opened on
+this file to visually confirm the converter nodes render and behave as expected.
+
+## A real-device lesson: rebuild from a fresh export, every time
+
+`import_project` failed once with HTTP 500 ("Access to the path ... is denied") on a
+pre-existing, untouched `devicetiles` entity — traced to the uploaded project's own id
+(`Project.EntityId`, inherited from whatever `.gpa` file the sheet was built on top of) not
+matching the id the live X1 currently has for its running configuration. Every path in a
+`.gpa` file is rooted under `projects/$<project-id>/...`; uploading one built from a stale
+export fails this way even though every entity *inside* the sheet you added is perfectly
+valid on its own.
+
+**Always `gpa_export_from_x1` right before building anything intended for upload**, not an
+old local file, even one that was itself exported from the same device at some earlier
+point — rebuild on the freshest possible export, upload, done. `gpa_preview_upload`'s own
+`allow_different_source` check catches a *different* host, but it has no way to detect a
+*stale* export of the *same* host; that gap is closed only by this habit, not by a tool.
+
 ## What is deliberately not built yet
 
 - Upload for G1 or TKS-IP (neither carries a GPA project the same way the X1 does; X1-only
@@ -76,3 +147,6 @@ is built to catch, and what a rejected preview/upload looks like and why.
 - Multi-user/concurrent-session isolation beyond a plain dict keyed by `session_id` — fine for
   a single local agent session, not hardened for a multi-tenant deployment.
 - Persistence of sessions across a server restart.
+- An MCP tool for `generate.add_knx_datapoint` — call it directly from `pygira.gpa` inside
+  the same process the MCP server runs in (see `docs/gpa-mcp-usage.md`'s "Binding a group
+  address that has no function yet"); no `gpa_add_knx_datapoint` tool exists yet.

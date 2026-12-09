@@ -2,6 +2,12 @@
 
 Each rule names the GPA class it copies. Results are advisory: GPA stays the reference
 (see ``docs/gpa-source-analysis.md``). Rules marked ``own`` have no GPA counterpart.
+
+A converter node (``is_converter=True``, e.g. ``LogicModule.Nodes.AnyToAny``) is exempt from
+the usual port-required checks and resolved specially in ``logic.conn-type`` via
+``_traverse_converters`` -- see ``docs/gpa-mcp-design.md``'s "Logic sheets and the converter
+problem" section for why, and ``pygira.gpa.generate.set_converter_source`` for how to build
+one a project with a ``DatapointEvent``/``DatapointAction`` node needs.
 """
 
 from __future__ import annotations

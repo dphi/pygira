@@ -360,6 +360,114 @@ same way. `gpa_connect_logic_nodes` does not check port type compatibility itsel
 wires the connection and marks both ends `IsConnected` — `gpa_check` is what catches a bad
 wire.
 
+## Binding a group address that has no function yet
+
+Not every group address you need for a logic sheet belongs to an existing function. A KNX
+system object like "Uhrzeit" (time-of-day, DPST-10-1) or a central command GA like "Zentral
+Bewegen" may have no `KnxDataPoint` at all yet — `gpa_bind_logic_node_datapoint` needs an
+*existing* `KnxDataPoint` id, it does not create one. For this, add a standalone one first:
+
+```jsonc
+// generate.add_knx_datapoint has no MCP wrapper yet -- call it directly from pygira.gpa
+from pygira.gpa.generate import add_knx_datapoint
+from pygira.gpa.reader import parse_group_address
+
+uhrzeit_id = add_knx_datapoint(
+    project, name="Uhrzeit", datapoint_type_urn="de.gira.schema.datapoints.Time",
+    read_ga=parse_group_address("9/0/2"), dpt_knx="10.001 DPT_TimeOfDay",
+)
+zentral_bewegen_id = add_knx_datapoint(
+    project, name="Zentral Bewegen", datapoint_type_urn="de.gira.schema.datapoints.Switch",
+    write_ga=parse_group_address("2/0/0"), dpt_knx="1.008 DPT_UpDown",
+)
+```
+
+This `KnxDataPoint` has no `DataPointView`/room/trade placement, so it never shows up in
+GPA's "Gebäude und Geräte" UI — it exists purely to be read by a logic node. At least one of
+`read_ga`/`write_ga` is required; give only the one direction you actually need (`read_ga`
+for a sensor you read from, `write_ga` for a command you send).
+
+## Bridging an ANY-typed datapoint port into a strictly-typed input
+
+`DatapointEvent`'s (and `DatapointAction`'s) `Output`/`Input` port is `ANY` — the real
+datapoint's type is only known once bound. Wiring it straight into a strictly-typed input
+(a `BINARY` gate, a `DATE` converter, anything not `ANY`/`STRING`) is rejected by both GPA
+and `gpa_check`. Fix it with a tagged `AnyToAny` ("Typ-Konverter") node — **not an extra
+wire**: the converter is tagged to its source, and the real connection skips straight past
+it to the true destination.
+
+```jsonc
+// 1. Build the sheet normally; the connection runs DIRECTLY from the real source to the
+//    real destination -- the converter node you add is never itself part of a connection.
+gpa_build_logic_sheet(
+  session_id="3fa8…", device_id="dd2a2fb3-...", name="Zeitprüfung",
+  nodes={
+    "uhrzeit_in": {"type": "LogicModule.Nodes.DatapointEvent"},
+    "uhrzeit_conv": {"type": "LogicModule.Nodes.AnyToAny"},   // tagged below, never wired
+    "time_split": {"type": "LogicModule.Nodes.DateTimeConverter"},
+  },
+  connections=[
+    {"from": "uhrzeit_in", "from_port": "Output", "to": "time_split", "to_port": "Input"}
+    // NOT "uhrzeit_in" -> "uhrzeit_conv" -> "time_split" -- that is the wrong model and
+    // produces TWO logic.conn-type errors instead of zero (confirmed by trying it).
+  ],
+)
+// -> {"node_ids": {"uhrzeit_in": "...", "uhrzeit_conv": "...", "time_split": "..."}, ...}
+
+// 2. Tag the converter: which source port it resolves, and (since this project has no
+//    live type-inference pass of its own) what type it resolves TO.
+from pygira.gpa.generate import set_converter_source
+set_converter_source(
+    project, node_ids["uhrzeit_conv"], node_ids["uhrzeit_in"], "Output",
+    resolved_type="DATE",   # must match what the real destination(s) actually need
+)
+
+# 3. Bind the real KnxDataPoint and check as usual
+gpa_bind_logic_node_datapoint(session_id="3fa8…", node_id="<uhrzeit_in id>",
+                               port_name="datapoint", knx_datapoint_id="<Uhrzeit KDP id>")
+gpa_check(session_id="3fa8…")
+// -> 0 errors if the converter is tagged correctly
+```
+
+One tagged converter resolves its source port **everywhere** that port is used, not just
+for the one connection you happened to add it near — GPA looks converters up by
+`(PreviousNode, PortName)` alone, regardless of which connection is asking. A second
+converter on the exact same `(node, port)` pair, resolving to the same type, is redundant
+but harmless; it is not a second, independent resolution.
+
+`SetResetNorLatch`'s inputs (`InputS`/`InputR`) are stricter still: type `BOOL`, not
+`BINARY`. A plain `AndGate`/`EdgeDetector` output is `BINARY`, one level above `BOOL` in the
+type hierarchy — narrower than `ANY` but still not narrow enough. The same `AnyToAny` +
+`set_converter_source(..., resolved_type="BOOL")` pattern bridges `BINARY → BOOL` too; it is
+not only for the `ANY` case, any narrowing step needs one.
+
+**Unverified**: no real GPA export with a converter node existed when this was built
+(2026-12-08); derived from GPA's decompiled `LogicEditorValidator`/`TraverseConverters`, not
+from a real example. A real-device upload succeeded with this pattern
+(`w16oben-x1`, 2026-12-09), which is strong evidence the shape is right, but it has not been
+visually confirmed open in the GPA desktop UI.
+
+## Rebuild on a fresh export before every upload
+
+A project built on a stale local `.gpa` file can fail upload with HTTP 500 ("Access to the
+path ... is denied") on an entity you never touched — the real cause is the whole project's
+own id (inherited from whatever file you built on) no longer matching the live device's
+current one, not anything wrong with your edit. `gpa_preview_upload`'s host check cannot
+catch this; a stale export of the *correct* host still looks fine to it.
+
+```jsonc
+// Right before building anything you intend to upload -- not an old local file, even one
+// exported from the same device earlier:
+gpa_export_from_x1(host="192.168.33.49", username="device", password_env_var="X1_PASSWORD")
+// ... build the sheet/function edits on THIS session, not a previously-saved file ...
+gpa_preview_upload(session_id="...", host="192.168.33.49")
+gpa_upload_to_x1(session_id="...", host="192.168.33.49", ..., confirmation_token="...")
+```
+
+If an upload does fail with "Access to the path ... is denied", the device itself rolls
+back safely ("Previous configuration successfully loaded" in the error body) — nothing is
+lost, but the fix is a fresh export and a full rebuild on it, not a retry of the same bytes.
+
 ## Common mistakes this server is built to catch
 
 - **Guessing a room/trade id from a name instead of calling `gpa_list_rooms`.** IDs are
@@ -377,3 +485,9 @@ wire.
   upload this diff right now", not "I checked once a while ago".
 - **Assuming `gpa_save_file` overwrites the file `gpa_open_file` read from.** It never does;
   state the output path explicitly every time.
+- **Wiring a `DatapointEvent`/`DatapointAction`'s `ANY` port straight into a typed input.**
+  Needs a tagged `AnyToAny` converter (see "Bridging an ANY-typed datapoint port" above),
+  not a direct wire — both GPA and `gpa_check` reject the direct wire.
+- **Building an upload on an old local `.gpa` file instead of a fresh export.** The whole
+  project id can go stale even when every entity you touched is valid; see "Rebuild on a
+  fresh export before every upload" above.
