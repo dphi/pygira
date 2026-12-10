@@ -15,6 +15,7 @@ from pygira.gpa.reader import (
     DataPointView,
     KnxDataPoint,
     LogicConnection,
+    LogicPage,
     TypedElement,
 )
 from pygira.gpa.templates import ChannelTemplate, SlotSpec
@@ -411,3 +412,28 @@ def test_typed_element_new_room_renamed_and_with_icon() -> None:
     # frozen: the original is never mutated by either call
     assert room.name == "Flur"
     assert room.icon_id == "24"
+
+
+def test_logic_page_to_xml_round_trips() -> None:
+    """LogicPage.to_xml() is the exact inverse of the page-level fields logic_pages() reads."""
+    (page,) = GpaProject(_build()).logic_pages()
+    root = etree.fromstring(page.to_xml())
+    p = GpaProject(_build())
+    entity = p._entity("logicpages/test.xml", root)
+    assert entity.get("LogicPageName") == page.name
+    assert entity.get("DeviceId") == page.device_id
+    assert entity.get("IsActive") == ("True" if page.is_active else "False")
+
+
+def test_logic_page_new_builds_empty_page() -> None:
+    """LogicPage.new() is the one place a fresh empty page's fields are assembled."""
+    page = LogicPage.new(id="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", device_id="dev1", name="Sheet")
+    assert page.nodes == ()
+    assert page.connections == ()
+    assert page.is_active is True
+    root = etree.fromstring(page.to_xml())
+    p = GpaProject(_build())
+    entity = p._entity("logicpages/test.xml", root)
+    assert entity.get("DeviceId") == "dev1"
+    assert entity.get("LogicPageName") == "Sheet"
+    assert entity.get("IsActive") == "True"

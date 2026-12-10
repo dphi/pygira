@@ -285,7 +285,15 @@ class LogicConnection(_Model):
 
 
 class LogicPage(_Model):
-    """A logic page with its nodes and connections."""
+    """A logic page with its nodes and connections.
+
+    Shared by reader and writer: ``to_xml()`` serializes the page entity itself (its own
+    ``Logicpage`` XML document, not its nodes/connections -- those are each their own
+    archive member, written separately via ``LogicNode.to_xml()``/
+    ``LogicConnection.to_xml()``). ``LogicPage.new()`` is the one place a fresh empty
+    page's fields are assembled, so ``generate.add_logic_page`` never duplicates that
+    shape.
+    """
 
     id: str
     name: str
@@ -293,6 +301,37 @@ class LogicPage(_Model):
     is_active: bool
     nodes: tuple[LogicNode, ...]
     connections: tuple[LogicConnection, ...]
+
+    @classmethod
+    def new(cls, *, id: str, device_id: str, name: str) -> LogicPage:
+        """Build a new, empty logic page for ``device_id``."""
+        return cls(id=id, name=name, device_id=device_id, is_active=True, nodes=(), connections=())
+
+    def to_xml(self) -> bytes:
+        """Build the ``Logicpage`` entity XML this page would parse back into.
+
+        Exact inverse of the page-level fields ``GpaProject.logic_pages()`` reads
+        (confirmed against a real export: GPA's "W16 Oben alle logikmodule" sheet has
+        ``DeviceId`` set to the X1's device id). Does not write this page's nodes or
+        connections -- those are separate archive members.
+        """
+        fields = {
+            "LogicPageName": self.name,
+            "SmartIndex": "1",
+            "DeviceId": self.device_id,
+            "IsActive": "True" if self.is_active else "False",
+            "Tags": "",
+        }
+        body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:Logicpage xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"{body}"
+            "</conf:Logicpage>"
+        )
+        return xml.encode("utf-8")
 
 
 class GroupAddress(_Model):

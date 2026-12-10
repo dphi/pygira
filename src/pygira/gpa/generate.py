@@ -61,6 +61,7 @@ from pygira.gpa.reader import (
     KnxDataPoint,
     LogicConnection,
     LogicNode,
+    LogicPage,
     LogicPort,
     TypedElement,
 )
@@ -929,22 +930,8 @@ def add_logic_page(project: GpaProject, *, device_id: str, name: str) -> str:
     folder = _logic_folder(project)
     page_id = _new_id()
     page_path = f"{folder.path.removesuffix('.xml')}/logicpages/${page_id}"
-    _set_member_and_index(
-        project,
-        f"{page_path}.xml",
-        _entity_xml(
-            "Logicpage",
-            page_id,
-            name,
-            {
-                "LogicPageName": name,
-                "SmartIndex": "1",
-                "DeviceId": device_id,
-                "IsActive": "True",
-                "Tags": "",
-            },
-        ),
-    )
+    page = LogicPage.new(id=page_id, device_id=device_id, name=name)
+    _set_member_and_index(project, f"{page_path}.xml", page.to_xml())
     return page_id
 
 
