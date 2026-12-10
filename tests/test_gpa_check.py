@@ -1,6 +1,7 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,17 @@ def test_cycle_is_error() -> None:
         ).encode(),
     )
     assert "logic.cycle" in _rules(GpaProject(p.to_bytes()))
+
+
+def test_wired_converter_without_previous_node_is_error() -> None:
+    """GPA hides converter nodes, so a wire to an unattached one blocks the sheet."""
+    p = GpaProject(_build())
+    path = f"{PAGE}/logicnodes/$aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.xml"
+    xml = p.read_bytes(path).decode()
+    xml = re.sub(r"<conf:IsConverter>\w*", "<conf:IsConverter>True", xml)
+    assert "<conf:IsConverter>True" in xml
+    p.set_member(path, xml.encode())
+    assert "logic.converter-unattached" in _rules(GpaProject(p.to_bytes()))
 
 
 def test_missing_connection_makes_required_input_an_error() -> None:

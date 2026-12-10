@@ -156,6 +156,21 @@ class _Checker:
 
     def _node(self, page: LogicPage, node: LogicNode) -> None:  # noqa: C901 - one pass per
         # node over a small, fixed set of checks; splitting would scatter related logic.
+        wired = any(node.id in (c.from_node, c.to_node) for c in page.connections)
+        if node.is_converter and not node.previous_node and wired:
+            # LogicConnectionBuilder.CreateConnection looks connection ends up among the
+            # diagram's visible nodes; a converter is hidden there, so a wire to or from
+            # an unattached one makes GPA refuse to open the whole sheet.
+            self.add(
+                "error",
+                "logic.converter-unattached",
+                f"'{node.name}' is flagged IsConverter but has no PreviousNode and is "
+                "wired directly; GPA cannot open this sheet.",
+                "LogicConnectionBuilder.CreateConnection",
+                page=page.name,
+                node=node.name,
+            )
+            return
         if node.is_converter:
             # LogicEditorValidator.ValidatePortsInternal returns immediately for a
             # converter node -- its Input/Output are resolved via PreviousNode/PortName,
