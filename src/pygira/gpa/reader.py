@@ -1012,7 +1012,19 @@ class GpaProject:
             existing = {i.filename for i in self._zip.infolist()}
             for path, data in self._replaced.items():
                 if path not in existing:
-                    dst.writestr(path, data, compress_type=zipfile.ZIP_DEFLATED)
+                    new = zipfile.ZipInfo(path)
+                    new.compress_type = zipfile.ZIP_DEFLATED
+                    # Python's zipfile defaults a brand-new ZipInfo's external_attr to
+                    # 0o600 with NO Unix file-type bits set at all (confirmed: differs
+                    # from a real GPA-written entry's 0o100400, a regular file).
+                    # BusyBox unzip on a real X1 refused to extract a member missing the
+                    # S_IFREG bit with "Access to the path ... is denied" (confirmed on a
+                    # real device, 2026-12-10, for a filecontainer's logicnodecollection
+                    # member copied in via set_member) -- every brand-new member this
+                    # module has ever added was written this way, so this was a silent,
+                    # generic bug in every write function here, not specific to one.
+                    new.external_attr = (0o100644 << 16) | new.external_attr
+                    dst.writestr(new, data)
         return out.getvalue()
 
     def save(self, path: str) -> None:
