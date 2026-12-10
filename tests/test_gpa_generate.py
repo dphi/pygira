@@ -685,6 +685,9 @@ def test_set_logic_node_param_updates_a_numbered_list_slot() -> None:
     port = next(p_ for p_ in node.inputs if p_.name == "Input1")
     assert port.value == "True"
     assert not port.is_null
+    # A fixed value makes it a parameter field, so GPA does not warn "not connected".
+    assert port.is_input is False
+    assert not [f for f in check_project(s) if f.rule == "logic.port-unconnected" and "Input1" in f.message]
 
 
 def test_set_logic_node_param_rejects_datapoint_port() -> None:

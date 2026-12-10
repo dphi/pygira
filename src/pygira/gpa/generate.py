@@ -1140,6 +1140,11 @@ def set_logic_node_param(
         msg = f"port {port_name!r} is a DATAPOINT port; use bind_logic_node_datapoint"
         raise ValueError(msg)
     new_port = _logic_port(port, name=port_name, value=value, is_null=False, entity_id=None)
+    if port.kind == "input":
+        # A fixed value turns the input into a parameter field, as GPA writes it
+        # (IsInput="False", like ClockGenerator's Cycle). Left IsInput="True", GPA's
+        # ValidatePortsInternal warns that the unwired input is not connected.
+        new_port = new_port.model_copy(update={"is_input": False})
     logic_node = _with_replaced_port(
         project.logic_node(node), port_name, new_port, is_output=port.kind == "output"
     )
