@@ -1076,7 +1076,10 @@ def add_logic_node(  # noqa: C901, PLR0913 - one assembly function for one node;
         y=y,
         inputs=render(inputs),
         outputs=render(outputs),
-        is_converter=spec.is_converter,
+        # GPA writes IsConverter=True only for a converter attached to a port (with
+        # PreviousNode/PortName). A free-standing node, even an Inverter, is False: the
+        # editor hides converter nodes, so a connection to one fails to open the sheet.
+        is_converter=False,
         previous_node="",
         port_name="",
     )
@@ -1430,7 +1433,11 @@ def set_converter_source(  # noqa: PLR0913 - one function's full keyword surface
         msg = f"{spec.type} is not a converter node (is_converter=False in the catalog)"
         raise ValueError(msg)
     logic_node = project.logic_node(node)
-    update: dict[str, object] = {"previous_node": source_node_id, "port_name": source_port}
+    update: dict[str, object] = {
+        "is_converter": True,
+        "previous_node": source_node_id,
+        "port_name": source_port,
+    }
     if resolved_type is not None:
 
         def retype(ports: tuple[LogicPort, ...]) -> tuple[LogicPort, ...]:

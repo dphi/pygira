@@ -913,12 +913,25 @@ def test_set_converter_source_tags_previous_node_and_resolves_type() -> None:
     q = GpaProject(p.to_bytes())
     (page,) = [pg for pg in q.logic_pages() if pg.name == "Conv"]
     conv_node = next(n for n in page.nodes if n.id == conv)
+    assert conv_node.is_converter
     assert conv_node.previous_node == src
     assert conv_node.port_name == "Output"
     (conv_in,) = conv_node.inputs
     (conv_out,) = conv_node.outputs
     assert conv_in.port_type == "BINARY"
     assert conv_out.port_type == "BINARY"
+
+
+def test_free_standing_converter_type_is_not_flagged_as_converter() -> None:
+    """GPA writes IsConverter=False for a free-standing Inverter. With True, its editor
+    hides the node and fails to open the sheet ("Ziel-Logikbaustein ... nicht gefunden")."""
+    p = GpaProject(_build())
+    page_id = add_logic_page(p, device_id="d1", name="Inv")
+    inv = add_logic_node(p, page_id, "LogicModule.Nodes.NotGate")
+    q = GpaProject(p.to_bytes())
+    (page,) = [pg for pg in q.logic_pages() if pg.name == "Inv"]
+    node = next(n for n in page.nodes if n.id == inv)
+    assert not node.is_converter
 
 
 def test_set_converter_source_rejects_non_converter_type() -> None:
