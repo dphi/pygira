@@ -23,6 +23,17 @@ from pygira.gpa.generate import (
     update_function,
     update_room,
 )
+from pygira.gpa.live import (
+    LiveLogicNode,
+    LiveLogicPage,
+    LiveLogicPort,
+    LoadedNodePackage,
+    LogicEngineState,
+    LogicEngineStatus,
+    fetch_logic_engine_state,
+    parse_logic_engine_page,
+    restart_logic_engine,
+)
 from pygira.gpa.reader import (
     Assoc,
     Entity,
@@ -40,6 +51,15 @@ from pygira.gpa.reader import (
 
 __all__ = [
     "Finding",
+    "LiveLogicNode",
+    "LiveLogicPage",
+    "LiveLogicPort",
+    "LoadedNodePackage",
+    "LogicEngineState",
+    "LogicEngineStatus",
+    "fetch_logic_engine_state",
+    "parse_logic_engine_page",
+    "restart_logic_engine",
     "NodeCatalog",
     "NodeSpec",
     "PortSpec",

@@ -55,6 +55,7 @@ from pygira.gpa.generate import (
     update_function,
     update_room,
 )
+from pygira.gpa.live import fetch_logic_engine_state, restart_logic_engine
 from pygira.gpa.reader import GpaProject, format_group_address, parse_group_address
 from pygira.gpa.templates import TEMPLATES
 from pygira.gpa_mcp.sessions import SessionStore
@@ -815,6 +816,74 @@ def gpa_upload_to_x1(  # noqa: PLR0913, PLR0917
         host, username, password, session.project.to_bytes(), app_data_reset=app_data_reset
     )
     return {"host": host, "diff": diff, "device_message": result_text}
+
+
+@server.tool()
+def gpa_fetch_logic_state(
+    host: Annotated[str, Field(description="X1 hostname or IP address")],
+    username: Annotated[str, Field(description="X1 username, e.g. 'device'")],
+    password_env_var: Annotated[
+        str, Field(description="Name of an environment variable holding the X1 password")
+    ],
+) -> dict[str, object]:
+    """Read what the X1's logic engine is actually running right now. Read-only.
+
+    This is the authoritative "did my upload really take effect" check -- confirmed on a
+    real device that a clean gpa_upload_to_x1 response and a quiet device error log are
+    NOT sufficient proof: a sheet with valid editor XML but no compiled runtime data
+    shows up here as a page with zero nodes, exactly as it did before
+    pygira.gpa.commissioning existed. Compare the returned ``config_loaded_at`` against
+    the time of your own upload, and each page's node count/names against what you
+    expected to upload. Never pass a password directly; this tool reads it from the
+    named environment variable on the server process.
+    """
+    password = os.environ.get(password_env_var)
+    if password is None:
+        msg = f"environment variable {password_env_var!r} is not set"
+        raise InvalidInputError(msg)
+    state = fetch_logic_engine_state(host, username, password)
+    return state.model_dump()
+
+
+@server.tool()
+def gpa_restart_logic_engine(
+    host: Annotated[str, Field(description="X1 hostname or IP address")],
+    username: Annotated[str, Field(description="X1 username, e.g. 'device'")],
+    password_env_var: Annotated[
+        str, Field(description="Name of an environment variable holding the X1 password")
+    ],
+    clear_app_data: Annotated[
+        bool,
+        Field(
+            description="Matches the X1 web UI's own 'Logikengine neu starten' button, "
+            "which always sends true; set explicitly, no default, since clearing app "
+            "data is its own real effect beyond just restarting"
+        ),
+    ],
+    confirm: Annotated[
+        bool,
+        Field(
+            description="Must be true. Restarting a live KNX automation device's logic "
+            "engine drops in-progress node state (timers, latches, delayed actions) and "
+            "is NOT reversible by this tool -- this flag exists so a caller cannot "
+            "trigger it by accident while exploring the tool's other arguments"
+        ),
+    ],
+) -> dict[str, object]:
+    """Restart the X1's logic engine. NOT reversible by this tool.
+
+    Refuses unless confirm=true. Never pass a password directly; this tool reads it from
+    the named environment variable on the server process.
+    """
+    if not confirm:
+        msg = "confirm must be true to restart a real device's logic engine"
+        raise InvalidInputError(msg)
+    password = os.environ.get(password_env_var)
+    if password is None:
+        msg = f"environment variable {password_env_var!r} is not set"
+        raise InvalidInputError(msg)
+    restart_logic_engine(host, username, password, clear_app_data=clear_app_data)
+    return {"host": host, "clear_app_data": clear_app_data, "restarted": True}
 
 
 def main() -> None:

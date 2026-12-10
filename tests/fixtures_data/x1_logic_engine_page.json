@@ -1,0 +1,2487 @@
+[
+  {
+    "type": "data-table",
+    "title": "logic.general-status",
+    "entries": [
+      {
+        "label": "logic.started-at",
+        "value": "2026-12-06T15:59:51.4190910Z"
+      },
+      {
+        "label": "logic.config-at",
+        "value": "2026-12-10T07:58:18.9058960Z"
+      },
+      {
+        "label": "logic.num-pages",
+        "value": "2"
+      },
+      {
+        "label": "logic.num-nodes",
+        "value": "24"
+      }
+    ]
+  },
+  {
+    "type": "separator"
+  },
+  {
+    "type": "title",
+    "title": "logic.loaded-packages"
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.Comparison-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.NumericCompare (1x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.Control-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.EdgeDetector (2x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.Conversion-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.DateTimeConverter (1x)\nLogicModule.Nodes.AnyToAny (6x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.DatapointAction-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.DatapointAction (3x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.DatapointEvent-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.DatapointEvent (3x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.LogicGates-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.AndGate (2x)\nLogicModule.Nodes.NotGate (2x)\nLogicModule.Nodes.SetResetNorLatch (1x)"
+      }
+    ]
+  },
+  {
+    "type": "data-table",
+    "title": "LogicModule.Nodes.Timing-1.2.107",
+    "entries": [
+      {
+        "label": "logic.developer",
+        "value": "Gira Giersiepen GmbH & Co. KG"
+      },
+      {
+        "label": "logic.email",
+        "value": "info@gira.de"
+      },
+      {
+        "translate": true,
+        "label": "logic.license",
+        "value": "logic.free"
+      },
+      {
+        "label": "logic.nodes",
+        "value": "LogicModule.Nodes.OnOffDelay (1x)\nLogicModule.Nodes.ClockGenerator (1x)\nLogicModule.Nodes.SolarAltitude (1x)"
+      }
+    ]
+  },
+  {
+    "type": "separator"
+  },
+  {
+    "type": "panel",
+    "title": "Logikblatt",
+    "children": [
+      {
+        "type": "title",
+        "title": "Telegrammgenerator"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.ClockGenerator"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "2026-12-10T10:58:18.8963730Z"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Cycle"
+            },
+            {
+              "value": "00:15:00"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "true"
+            },
+            {
+              "value": "Sonnenstand - Trigger\nSonnenstand - Trigger"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Sonnenstand"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.SolarAltitude"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Trigger"
+            },
+            {
+              "value": "true"
+            },
+            {
+              "value": "Telegrammgenerator - Output\nTelegrammgenerator - Output"
+            }
+          ],
+          [
+            {
+              "value": "Latitude"
+            },
+            {
+              "value": "51.968634"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Longitude"
+            },
+            {
+              "value": "8.719918"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "TwilightAngle"
+            },
+            {
+              "value": "-6.5"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "IsTwilight"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Ausgang - Input\nAusgang - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Ausgang"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointAction"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Sonnenstand - IsTwilight\nSonnenstand - IsTwilight"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "separator"
+      },
+      {
+        "type": "title",
+        "title": "Sonnenstand"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.SolarAltitude"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Trigger"
+            },
+            {
+              "value": "true"
+            },
+            {
+              "value": "Telegrammgenerator - Output\nTelegrammgenerator - Output"
+            }
+          ],
+          [
+            {
+              "value": "Latitude"
+            },
+            {
+              "value": "51.968634"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Longitude"
+            },
+            {
+              "value": "8.719918"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "TwilightAngle"
+            },
+            {
+              "value": "-6.5"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "IsTwilight"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Ausgang - Input\nAusgang - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Telegrammgenerator"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.ClockGenerator"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "2026-12-10T10:58:18.8963730Z"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Cycle"
+            },
+            {
+              "value": "00:15:00"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "true"
+            },
+            {
+              "value": "Sonnenstand - Trigger\nSonnenstand - Trigger"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Ausgang"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointAction"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Sonnenstand - IsTwilight\nSonnenstand - IsTwilight"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "type": "separator"
+  },
+  {
+    "type": "panel",
+    "title": "Jalousien Automatik",
+    "children": [
+      {
+        "type": "title",
+        "title": "Edge detector"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.EdgeDetector"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "On/off delay - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "RisingEdge"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Output - Input"
+            }
+          ],
+          [
+            {
+              "value": "FallingEdge"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Date and time"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DateTimeConverter"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Day"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Month"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Year"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Hour"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Comparator - Input1"
+            }
+          ],
+          [
+            {
+              "value": "Minute"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Second"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "DayOfWeek"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "DayOfYear"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "LongDate"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "ShortDate"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "LongTime"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "ShortTime"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "On/off delay"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.OnOffDelay"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Inverter - Output"
+            }
+          ],
+          [
+            {
+              "value": "OnDelayBy"
+            },
+            {
+              "value": "01:00:00"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "OffDelayBy"
+            },
+            {
+              "value": "00:00:00"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Edge detector - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "SR NOR latch"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.SetResetNorLatch"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "InputS"
+            },
+            {
+              "value": "false"
+            },
+            {
+              "value": "AND gate - Output"
+            }
+          ],
+          [
+            {
+              "value": "InputR"
+            },
+            {
+              "value": "false"
+            },
+            {
+              "value": "Edge detector - RisingEdge"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "OutputQ"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Input2"
+            }
+          ],
+          [
+            {
+              "value": "OutputQNot"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Output"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointAction"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Input"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointEvent"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Date and time - Input\nType converter - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "AND gate"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AndGate"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input1"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ],
+          [
+            {
+              "value": "Input2"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Comparator - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "SR NOR latch - InputS\nType converter - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Inverter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.NotGate"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Edge detector - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Inverter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.NotGate"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "On/off delay - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Edge detector - RisingEdge"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "AND gate"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AndGate"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input1"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Edge detector - RisingEdge"
+            }
+          ],
+          [
+            {
+              "value": "Input2"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "SR NOR latch - OutputQ"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Output - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Input"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointEvent"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Input1\nType converter - Input"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Type converter"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.AnyToAny"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Input - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Comparator"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.NumericCompare"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input1"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Date and time - Hour"
+            }
+          ],
+          [
+            {
+              "value": "Input2"
+            },
+            {
+              "value": "5.0"
+            },
+            {
+              "value": ""
+            }
+          ],
+          [
+            {
+              "value": "Operator"
+            },
+            {
+              "value": ">="
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Input2"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Output"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointAction"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Edge detector - RisingEdge"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Edge detector"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.EdgeDetector"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.input-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Input"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Inverter - Output"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "RisingEdge"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "AND gate - Input1\nSR NOR latch - InputR\nType converter - Input"
+            }
+          ],
+          [
+            {
+              "value": "FallingEdge"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": ""
+            }
+          ]
+        ]
+      },
+      {
+        "type": "title",
+        "title": "Input"
+      },
+      {
+        "type": "data-table",
+        "entries": [
+          {
+            "label": "logic.node-type",
+            "value": "LogicModule.Nodes.DatapointEvent"
+          },
+          {
+            "label": "logic.version",
+            "value": "1.2.107"
+          },
+          {
+            "label": "logic.executed",
+            "value": "-"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "header": [
+          {
+            "value": "logic.output-name",
+            "translate": true
+          },
+          {
+            "value": "logic.value",
+            "translate": true
+          },
+          {
+            "value": "logic.connections",
+            "translate": true
+          }
+        ],
+        "body": [
+          [
+            {
+              "value": "Output"
+            },
+            {
+              "value": "null"
+            },
+            {
+              "value": "Inverter - Input\nInverter - Input\nType converter - Input\nType converter - Input"
+            }
+          ]
+        ]
+      }
+    ]
+  }
+]
