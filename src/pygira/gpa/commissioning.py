@@ -229,9 +229,20 @@ class NodeDescription(BaseModel):
         port's value as ``None`` instead (an unbound ``DATAPOINT`` port's real-export
         shape, confirmed from a real ``files/*.bin``) -- never the raw entity id, which is
         not a value real GPA ever writes there.
+
+        An unset port (``LogicPort.is_null`` -- the editor XML's own ``IsNull="TRUE"``)
+        is written as JSON ``null``, never ``""``. Confirmed on a real device
+        (2026-12-10): the logic engine's own ``BoolValueObject.Validate`` rejects ``""``
+        for a ``BINARY`` port with ``ValueObjectConversionException`` and the whole
+        configuration upload is rejected -- GPA itself never writes ``""`` for a port
+        with no real value, only ``null``.
         """
         config: dict[str, str | dict[str, object] | None] = {
-            p.name: _normalize_commissioning_value(p.value or "")
+            p.name: (
+                None
+                if p.is_null or p.value is None
+                else _normalize_commissioning_value(p.value)
+            )
             for p in node.inputs
             if p.param_type != "datapoint"
         }
