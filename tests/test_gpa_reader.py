@@ -10,7 +10,14 @@ import pytest
 from lxml import etree
 
 from pygira.gpa import GpaError, GpaProject, format_group_address, parse_group_address
-from pygira.gpa.reader import DataPointView, KnxDataPoint, LogicConnection
+from pygira.gpa.reader import (
+    ChannelView,
+    DataPointView,
+    KnxDataPoint,
+    LogicConnection,
+    TypedElement,
+)
+from pygira.gpa.templates import ChannelTemplate, SlotSpec
 
 P = "projects/$11111111-1111-1111-1111-111111111111"
 LOGIC = f"{P}/applications/$22222222-2222-2222-2222-222222222222/logic/$33333333-3333-3333-3333-333333333333"
@@ -338,3 +345,69 @@ def test_data_point_view_to_xml_round_trips() -> None:
     assert entity.get("DataPointTypeUrn") == dpv.datapoint_type_urn
     assert entity.get("DataPointUrn") == dpv.datapoint_urn
     assert entity.get("Index") == "0"
+
+
+def test_channel_view_to_xml_round_trips() -> None:
+    """ChannelView.to_xml() is the exact inverse of GpaProject.typed_channel_views()."""
+    cv = ChannelView(
+        id="77777777-7777-7777-7777-777777777777",
+        name="Wohnen Licht Raumschaltung",
+        logical_name="Switch-77777777",
+        function_urn="de.gira.schema.functions.Switch",
+        channel_type_urn="de.gira.schema.channels.Switch",
+        full_name="Switched light",
+        icon_id="1",
+    )
+    p = GpaProject(_build())
+    root = etree.fromstring(cv.to_xml())
+    entity = p._entity("channelviews/test.xml", root)
+    reparsed = GpaProject._channel_view(entity)
+    assert reparsed == cv
+
+
+def test_channel_view_new_builds_from_template() -> None:
+    """ChannelView.new() is the one place a fresh function's fields are assembled."""
+    template = ChannelTemplate(
+        channel_type_urn="de.gira.schema.channels.Switch",
+        function_urn="de.gira.schema.functions.Switch",
+        full_name="Switched light",
+        icon_id="1",
+        slots=(SlotSpec(name="On-Off", datapoint_type_urn="de.gira.schema.datapoints.Switch"),),
+    )
+    cv = ChannelView.new(id="88888888-8888-8888-8888-888888888888", name="Küche Licht", template=template)
+    assert cv.channel_type_urn == template.channel_type_urn
+    assert cv.full_name == template.full_name
+    assert cv.logical_name == "Switch-88888888"
+
+
+def test_typed_element_to_xml_round_trips() -> None:
+    """TypedElement.to_xml() is the exact inverse of GpaProject.typed_element()."""
+    te = TypedElement(
+        id="99999999-9999-9999-9999-999999999999",
+        name="Wohnzimmer",
+        logical_name="Room-99999999",
+        element_type="Location",
+        subtype="Room",
+        icon_id="24",
+    )
+    p = GpaProject(_build())
+    root = etree.fromstring(te.to_xml())
+    entity = p._entity("typedelements/test.xml", root)
+    reparsed = GpaProject._typed_element(entity)
+    assert reparsed == te
+
+
+def test_typed_element_new_room_renamed_and_with_icon() -> None:
+    """TypedElement.new_room() plus renamed()/with_icon() replace direct field mutation."""
+    room = TypedElement.new_room(id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name="Flur")
+    assert room.subtype == "Room"
+    assert room.element_type == "Location"
+    renamed = room.renamed("Diele")
+    assert renamed.name == "Diele"
+    assert renamed.icon_id == room.icon_id  # untouched
+    recolored = renamed.with_icon("99")
+    assert recolored.icon_id == "99"
+    assert recolored.name == "Diele"  # untouched
+    # frozen: the original is never mutated by either call
+    assert room.name == "Flur"
+    assert room.icon_id == "24"

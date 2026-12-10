@@ -20,6 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from pygira.gpa.templates import ChannelTemplate
+
 NS = "http://service.schema.gira.de/configuration"
 _ASSOC_ENDS = 2
 _MIN_PARTS = 2
@@ -417,6 +419,152 @@ class DataPointView(_Model):
         return xml.encode("utf-8")
 
 
+class ChannelView(_Model):
+    """A GPA function (UI item), e.g. "Wohnen Licht Raumschaltung" (``...channels.Switch``).
+
+    Shared by reader and writer: ``to_xml()`` is the exact inverse of how
+    ``GpaProject.channel_views()`` would parse one (every field it reads, plus the
+    ``empty`` placeholder elements a real export always carries for an otherwise-unused
+    collection, confirmed against a real "W16 Oben - Komplett" export). ``ChannelView.new``
+    is the one place a fresh function's fields are assembled, so ``generate.add_function``
+    never duplicates that shape.
+    """
+
+    id: str
+    name: str
+    logical_name: str
+    function_urn: str
+    channel_type_urn: str
+    full_name: str
+    icon_id: str
+    assignment_type: str = "Datapoint"
+    assignment_selection: str = "Datapoint"
+    user_restricted: bool = True
+    supports_timer: bool = True
+
+    @classmethod
+    def new(cls, *, id: str, name: str, template: ChannelTemplate) -> ChannelView:
+        """Build a new function's ``ChannelView`` from its channel type template.
+
+        ``id`` is the caller's own freshly generated entity id (this module never
+        generates ids itself, matching every other model here -- ``generate.py`` owns id
+        generation via its own ``_new_id()``).
+        """
+        return cls(
+            id=id,
+            name=name,
+            logical_name=f"{template.channel_type_urn.rsplit('.', 1)[-1]}-{id[:8]}",
+            function_urn=template.function_urn,
+            channel_type_urn=template.channel_type_urn,
+            full_name=template.full_name,
+            icon_id=template.icon_id,
+        )
+
+    def to_xml(self) -> bytes:
+        """Build the ``ChannelView`` entity XML this function would parse back into."""
+        bool_str = "True" if self.user_restricted else "False"
+        timer_str = "True" if self.supports_timer else "False"
+        fields = {
+            "LogicalName": self.logical_name,
+            "Urn": self.function_urn,
+            "ChannelTypeId": self.channel_type_urn,
+            "ChannelTypeUrn": self.channel_type_urn,
+            "ChannelUrn": "",
+            "FullName": self.full_name,
+            "SmartIndex": "1",
+            "IconId": self.icon_id,
+            "AssignmentType": self.assignment_type,
+            "AssignmentSelection": self.assignment_selection,
+            "UserRestricted": bool_str,
+            "SupportsTimer": timer_str,
+        }
+        body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+        body += "".join(
+            f"<conf:{k} />" for k in ("FunctionParameters", "ParameterSets", "DatapointFilterId")
+        )
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:ChannelView xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"{body}"
+            "</conf:ChannelView>"
+        )
+        return xml.encode("utf-8")
+
+
+class TypedElement(_Model):
+    """A room, floor or trade node in GPA's building tree (``TypedElement``).
+
+    Shared by reader and writer: ``to_xml()`` is the exact inverse of how
+    ``GpaProject.typed_elements()`` would parse one. GPA's building tree nests purely by
+    ZIP path (a room is filed under its parent's own ``typedelements`` folder), not by a
+    field on this model.
+    """
+
+    id: str
+    name: str
+    logical_name: str
+    element_type: str
+    """GPA's ``Type`` field, e.g. ``"Location"`` for a room/floor, ``"Trade"`` for a trade."""
+    subtype: str
+    """e.g. ``"Room"``, ``"Floor"``, or a trade's own subtype."""
+    icon_id: str
+    tilesize: str = "0"
+
+    @classmethod
+    def new_room(
+        cls, *, id: str, name: str, icon_id: str = "24", subtype: str = "Room"
+    ) -> TypedElement:
+        """Build a new room/floor ``TypedElement``.
+
+        ``subtype="Floor"`` builds a floor instead of a room; see
+        ``generate.add_room``'s own docstring for the building-tree placement rules this
+        model does not itself know about (GPA nests purely by ZIP path, not a field here).
+        """
+        return cls(
+            id=id,
+            name=name,
+            logical_name=f"{subtype}-{id[:8]}",
+            element_type="Location",
+            subtype=subtype,
+            icon_id=icon_id,
+        )
+
+    def renamed(self, name: str) -> TypedElement:
+        """Return a copy with a new display name, leaving every other field untouched."""
+        return self.model_copy(update={"name": name})
+
+    def with_icon(self, icon_id: str) -> TypedElement:
+        """Return a copy with a new icon id, leaving every other field untouched."""
+        return self.model_copy(update={"icon_id": icon_id})
+
+    def to_xml(self) -> bytes:
+        """Build the ``TypedElement`` entity XML this room/trade would parse back into."""
+        fields = {
+            "LogicalName": self.logical_name,
+            "Type": self.element_type,
+            "Subtype": self.subtype,
+            "UiType": self.subtype,
+            "SmartIndex": "1",
+            "Tilesize": self.tilesize,
+            "IconId": self.icon_id,
+            "CommentVisible": "false",
+            "ShowHierarchical": "false",
+        }
+        body = "".join(f"<conf:{k}>{v}</conf:{k}>" for k, v in fields.items())
+        body += "".join(f"<conf:{k} />" for k in ("Description", "Comment", "ParameterSets"))
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<conf:TypedElement xmlns:conf="{NS}">'
+            f"<conf:EntityId>{self.id}</conf:EntityId>"
+            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"{body}"
+            "</conf:TypedElement>"
+        )
+        return xml.encode("utf-8")
+
+
 def _simple_fields(root: etree._Element) -> dict[str, str]:
     out: dict[str, str] = {}
     for child in root:
@@ -601,6 +749,49 @@ class GpaProject:
     def channel_views(self) -> list[Entity]:
         """GPA functions (UI items), e.g. ``de.gira.schema.channels.BlindWithPos``."""
         return [e for e in self.of_kind("channelviews") if e.root_tag == "ChannelView"]
+
+    def typed_channel_views(self) -> list[ChannelView]:
+        """Return every function as a typed ``ChannelView`` model."""
+        return [self._channel_view(e) for e in self.channel_views()]
+
+    @staticmethod
+    def _channel_view(e: Entity) -> ChannelView:
+        return ChannelView(
+            id=e.id,
+            name=e.name,
+            logical_name=e.get("LogicalName", "") or "",
+            function_urn=e.get("Urn", "") or "",
+            channel_type_urn=e.get("ChannelTypeUrn", "") or "",
+            full_name=e.get("FullName", "") or "",
+            icon_id=e.get("IconId", "") or "",
+            assignment_type=e.get("AssignmentType", "Datapoint") or "Datapoint",
+            assignment_selection=e.get("AssignmentSelection", "Datapoint") or "Datapoint",
+            user_restricted=(e.get("UserRestricted", "") or "").lower() == "true",
+            supports_timer=(e.get("SupportsTimer", "") or "").lower() == "true",
+        )
+
+    def typed_elements(self) -> list[Entity]:
+        """Every room/floor/trade/collection node in the building tree (``TypedElement``)."""
+        return [e for e in self.entities.values() if e.root_tag == "TypedElement"]
+
+    def typed_element(self, entity_id: str) -> TypedElement | None:
+        """Return one ``TypedElement`` (room/floor/trade) as a typed model, if found."""
+        e = self.by_id(entity_id)
+        if e is None or e.root_tag != "TypedElement":
+            return None
+        return self._typed_element(e)
+
+    @staticmethod
+    def _typed_element(e: Entity) -> TypedElement:
+        return TypedElement(
+            id=e.id,
+            name=e.name,
+            logical_name=e.get("LogicalName", "") or "",
+            element_type=e.get("Type", "") or "",
+            subtype=e.get("Subtype", "") or "",
+            icon_id=e.get("IconId", "") or "",
+            tilesize=e.get("Tilesize", "0") or "0",
+        )
 
     # -- logic -------------------------------------------------------------
 

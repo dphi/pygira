@@ -55,7 +55,15 @@ from typing import TYPE_CHECKING, NamedTuple
 from lxml import etree
 
 from pygira.gpa.catalog import load_catalog
-from pygira.gpa.reader import DataPointView, KnxDataPoint, LogicConnection, LogicNode, LogicPort
+from pygira.gpa.reader import (
+    ChannelView,
+    DataPointView,
+    KnxDataPoint,
+    LogicConnection,
+    LogicNode,
+    LogicPort,
+    TypedElement,
+)
 from pygira.gpa.templates import VALUE_TYPE_URNS
 
 if TYPE_CHECKING:
@@ -340,29 +348,8 @@ def add_function(  # noqa: PLR0913, PLR0915 - one assembly function; splitting w
     project_path = f"projects/${project.project.id}"
     cv_id = _new_id()
     cv_path = f"{project_path}/channelviews/${cv_id}"
-    project.set_member(
-        f"{cv_path}.xml",
-        _entity_xml(
-            "ChannelView",
-            cv_id,
-            name,
-            {
-                "LogicalName": f"{template.channel_type_urn.rsplit('.', 1)[-1]}-{cv_id[:8]}",
-                "Urn": template.function_urn,
-                "ChannelTypeId": template.channel_type_urn,
-                "ChannelTypeUrn": template.channel_type_urn,
-                "ChannelUrn": "",
-                "FullName": template.full_name,
-                "SmartIndex": "1",
-                "IconId": template.icon_id,
-                "AssignmentType": "Datapoint",
-                "AssignmentSelection": "Datapoint",
-                "UserRestricted": "True",
-                "SupportsTimer": "True",
-            },
-            empty=("FunctionParameters", "ParameterSets", "DatapointFilterId"),
-        ),
-    )
+    channel_view = ChannelView.new(id=cv_id, name=name, template=template)
+    project.set_member(f"{cv_path}.xml", channel_view.to_xml())
     ga_channel = _knx_ga_channel(project)
     ga_channel_path = ga_channel.path.removesuffix(".xml")
     device_id = _device_id_of(ga_channel.path)
@@ -589,26 +576,8 @@ def add_room(
         raise ValueError(msg)
     room_id = _new_id()
     room_path = f"{parent.path.removesuffix('.xml')}/typedelements/${room_id}"
-    project.set_member(
-        f"{room_path}.xml",
-        _entity_xml(
-            "TypedElement",
-            room_id,
-            name,
-            {
-                "LogicalName": f"{subtype}-{room_id[:8]}",
-                "Type": "Location",
-                "Subtype": subtype,
-                "UiType": subtype,
-                "SmartIndex": "1",
-                "Tilesize": "0",
-                "IconId": icon_id,
-                "CommentVisible": "false",
-                "ShowHierarchical": "false",
-            },
-            empty=("Description", "Comment", "ParameterSets"),
-        ),
-    )
+    room = TypedElement.new_room(id=room_id, name=name, icon_id=icon_id, subtype=subtype)
+    project.set_member(f"{room_path}.xml", room.to_xml())
     return room_id
 
 
@@ -626,14 +595,19 @@ def update_room(
     edit the way GPA's own UI would relocate them, so doing this correctly needs its own,
     separately verified implementation rather than a half-working shortcut here.
     """
-    room = project.by_id(room_id)
-    if room is None:
+    entity = project.by_id(room_id)
+    if entity is None or entity.root_tag != "TypedElement":
+        msg = f"typedelement {room_id} not found"
+        raise ValueError(msg)
+    room = project.typed_element(room_id)
+    if room is None:  # pragma: no cover - entity already confirmed TypedElement above
         msg = f"typedelement {room_id} not found"
         raise ValueError(msg)
     if name is not None:
-        project.set_field(room.path, "EntityName", name)
+        room = room.renamed(name)
     if icon_id is not None:
-        project.set_field(room.path, "IconId", icon_id)
+        room = room.with_icon(icon_id)
+    project.set_member(entity.path, room.to_xml())
 
 
 def room_functions(project: GpaProject, room_id: str) -> list[str]:
