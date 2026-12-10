@@ -11,6 +11,7 @@ import io
 import json
 import re
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO
 
@@ -74,6 +75,17 @@ def parse_group_address(value: str) -> int:
         )
         raise ValueError(msg)
     return (main << 11) | (middle << 8) | sub
+
+
+def _now_iso() -> str:
+    """Return the current UTC time in GPA's own ``Created``/``LastModified`` format.
+
+    .NET's ``DateTime`` ISO string carries 7 fractional-second digits (100ns ticks,
+    confirmed against a real export: ``2026-12-06T21:48:55.3046539Z``), not Python's own
+    6-digit microsecond precision -- padded with one extra ``0``.
+    """
+    now = datetime.now(timezone.utc)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond:06d}0Z"
 
 
 def _int(value: str | None) -> int | None:
@@ -177,7 +189,8 @@ class LogicPort(_Model):
             # "AND gate" Output's XML (IsConnected present, no IsInput attribute).
             el.set("IsConnected", "True")
         el.set("EffectivePortType", self.port_type)
-        el.set("MinimalPortType", self.minimal_port_type)
+        if self.minimal_port_type:
+            el.set("MinimalPortType", self.minimal_port_type)
         return el
 
 
@@ -209,27 +222,32 @@ class LogicNode(_Model):
 
         Exact inverse of ``GpaProject._node``, the exact structure/attributes GPA itself
         writes (confirmed against real exports including a real "Und-Gatter"/"Eingang"/
-        "Ausgang" node, see ``docs/gpa-source-analysis.md``).
+        "Ausgang" node, see ``docs/gpa-source-analysis.md``). Writes ``Created``/
+        ``LastModified``/``Author`` -- a real GPA export always carries these three on
+        every entity; this module omitted them until a real device's GPA desktop client
+        failed to open a generated logic page in its editor with "Der Ursprungs-
+        Logikbaustein der Verbindung konnte nicht gefunden werden" (2026-12-10). GPA's own
+        ``EntityModelBase.LastModified`` reads the field as a ``DateTime`` with no
+        documented fallback for a missing one, consistent with the node silently never
+        making it into the in-memory diagram the connection builder then searches.
         """
-        inputs = "".join(
-            etree.tostring(p.to_xml_element(), encoding="unicode") for p in self.inputs
-        )
-        outputs = "".join(
-            etree.tostring(p.to_xml_element(), encoding="unicode") for p in self.outputs
-        )
+        now = _now_iso()
         xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<conf:LogicNode xmlns:conf="{NS}">'
             f"<conf:EntityId>{self.id}</conf:EntityId>"
             f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"<conf:Created>{now}</conf:Created>"
+            f"<conf:LastModified>{now}</conf:LastModified>"
+            "<conf:Author></conf:Author>"
             f"<conf:Type>{self.type}</conf:Type>"
             "<conf:Category />"
             f"<conf:NodeName>{self.name}</conf:NodeName>"
             f"<conf:Version>{self.version}</conf:Version>"
             f"<conf:FileContainerId>{self.file_container_id}</conf:FileContainerId>"
             f"<conf:Location><conf:X>{self.x}</conf:X><conf:Y>{self.y}</conf:Y></conf:Location>"
-            f"<conf:Inputs>{inputs}</conf:Inputs>"
-            f"<conf:Outputs>{outputs}</conf:Outputs>"
+            "<conf:Inputs></conf:Inputs>"
+            "<conf:Outputs></conf:Outputs>"
             f"<conf:IsConverter>{'True' if self.is_converter else 'False'}</conf:IsConverter>"
             "<conf:PortName />"
             "<conf:PreviousNode />"
@@ -240,6 +258,18 @@ class LogicNode(_Model):
             "</conf:LogicNode>"
         )
         root = etree.fromstring(xml.encode("utf-8"))
+        # Append each port as a real child of <Inputs>/<Outputs> (not a standalone
+        # element serialized to a string and spliced in) so lxml shares this document's
+        # one "conf" namespace declaration instead of each port re-declaring its own --
+        # confirmed as a real divergence from GPA's own export by rebuilding "Logikblatt"
+        # as a copy through this module and diffing byte-for-byte against the original
+        # (2026-12-10): our old output had redundant xmlns:ns0="..." on every port.
+        inputs_el = next(c for c in root if _local(str(c.tag)) == "Inputs")
+        outputs_el = next(c for c in root if _local(str(c.tag)) == "Outputs")
+        for p in self.inputs:
+            inputs_el.append(p.to_xml_element())
+        for p in self.outputs:
+            outputs_el.append(p.to_xml_element())
         if self.previous_node:
             prev_el = next(c for c in root if _local(str(c.tag)) == "PreviousNode")
             prev_el.text = self.previous_node
@@ -263,12 +293,19 @@ class LogicConnection(_Model):
     to_port: str
 
     def to_xml(self) -> bytes:
-        """Build the ``LogicConnection`` entity XML this connection would parse back into."""
+        """Build the ``LogicConnection`` entity XML this connection would parse back into.
+
+        Writes ``Created``/``LastModified`` -- see ``LogicNode.to_xml()``'s own docstring
+        for why (the same real-device finding, 2026-12-10).
+        """
+        now = _now_iso()
         xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<conf:LogicConnection xmlns:conf="{NS}">'
             f"<conf:EntityId>{self.id}</conf:EntityId>"
             "<conf:EntityName>My connection</conf:EntityName>"
+            f"<conf:Created>{now}</conf:Created>"
+            f"<conf:LastModified>{now}</conf:LastModified>"
             "<conf:Author></conf:Author>"
             "<conf:LineType>ElbowArrow</conf:LineType>"
             f"<conf:From>{self.from_node}</conf:From>"
@@ -313,9 +350,15 @@ class LogicPage(_Model):
         Exact inverse of the page-level fields ``GpaProject.logic_pages()`` reads
         (confirmed against a real export: GPA's "W16 Oben alle logikmodule" sheet has
         ``DeviceId`` set to the X1's device id). Does not write this page's nodes or
-        connections -- those are separate archive members.
+        connections -- those are separate archive members. Writes ``Created``/
+        ``LastModified``/``Author`` -- see ``LogicNode.to_xml()``'s own docstring for why
+        (the same real-device finding, 2026-12-10).
         """
+        now = _now_iso()
         fields = {
+            "Created": now,
+            "LastModified": now,
+            "Author": "",
             "LogicPageName": self.name,
             "SmartIndex": "1",
             "DeviceId": self.device_id,
