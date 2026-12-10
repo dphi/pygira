@@ -64,6 +64,7 @@ from pygira.gpa.reader import (
     LogicPage,
     LogicPort,
     TypedElement,
+    format_group_address,
 )
 from pygira.gpa.templates import VALUE_TYPE_URNS
 
@@ -1146,7 +1147,12 @@ def set_logic_node_param(
 
 
 def bind_logic_node_datapoint(
-    project: GpaProject, node_id: str, port_name: str, knx_datapoint_id: str
+    project: GpaProject,
+    node_id: str,
+    port_name: str,
+    knx_datapoint_id: str,
+    *,
+    name: str | None = None,
 ) -> None:
     """Bind a logic node's ``DATAPOINT`` port to an existing ``KnxDataPoint`` entity's id.
 
@@ -1155,6 +1161,10 @@ def bind_logic_node_datapoint(
     finds a function's own) -- this does not create a new one. Confirmed against a real
     "Ausgang" node pointing at a KnxDataPoint by ``EntityId`` attribute, not an
     association (see module docstring and ``docs/gpa-source-analysis.md``).
+
+    The node is renamed so the sheet shows what it carries: ``name`` if given, else the
+    datapoint's own name plus its group address, e.g. ``"Tag-Nacht (9/0/6)"``. GPA's
+    editor titles the node with this name; a bare "Input"/"Output" says nothing.
     """
     node = _logic_node_entity(project, node_id)
     kdp = project.by_id(knx_datapoint_id)
@@ -1179,7 +1189,17 @@ def bind_logic_node_datapoint(
         }
     )
     logic_node = _with_replaced_port(logic_node, port_name, new_port, is_output=is_output)
+    if name is None:
+        name = _datapoint_label(kdp)
+    logic_node = logic_node.model_copy(update={"name": name})
     project.set_member(node.path, logic_node.to_xml())
+
+
+def _datapoint_label(kdp: Entity) -> str:
+    """``"<name> (<main/middle/sub>)"`` for a KnxDataPoint, using its write GA, else read GA."""
+    label = kdp.get("EntityName") or kdp.get("LogicalName") or "Datenpunkt"
+    raw = kdp.get("WriteGroupAddress") or kdp.get("ReadGroupAddress") or ""
+    return f"{label} ({format_group_address(int(raw))})" if raw.isdigit() else label
 
 
 def _mark_connected(logic_node: LogicNode, port_name: str) -> LogicNode:

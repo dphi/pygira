@@ -719,6 +719,29 @@ def test_bind_logic_node_datapoint_sets_entity_id() -> None:
     (node,) = page.nodes
     port = next(p_ for p_ in node.inputs if p_.name == "datapoint")
     assert port.entity_id == kdp.id
+    # 2048 is 1/0/0; GPA titles the node with this name instead of a bare "Output".
+    assert node.name == f"{kdp.get('EntityName')} (1/0/0)"
+
+
+def test_bind_logic_node_datapoint_keeps_explicit_name() -> None:
+    p = GpaProject(_build())
+    cv_id = add_function(
+        p,
+        SWITCH,
+        name="Testlicht",
+        bindings=[SlotBinding("OnOff", 2048, "1.001 DPT_Switch")],
+        room_id="room1",
+        trade_id="trade1",
+    )
+    q = GpaProject(p.to_bytes())
+    (kdp,) = function_datapoints(q, cv_id)
+    page_id = add_logic_page(q, device_id="d1", name="Blatt11")
+    r = GpaProject(q.to_bytes())
+    node_id = add_logic_node(r, page_id, "LogicModule.Nodes.DatapointAction")
+    s = GpaProject(r.to_bytes())
+    bind_logic_node_datapoint(s, node_id, "datapoint", kdp.id, name="Licht & Co")
+    (page,) = [pg for pg in GpaProject(s.to_bytes()).logic_pages() if pg.name == "Blatt11"]
+    assert page.nodes[0].name == "Licht & Co"
 
 
 def test_bind_logic_node_datapoint_rejects_unknown_datapoint() -> None:

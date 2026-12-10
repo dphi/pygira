@@ -14,6 +14,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO
+from xml.sax.saxutils import escape as xml_escape
 
 from lxml import etree
 from pydantic import BaseModel, ConfigDict, Field
@@ -224,25 +225,23 @@ class LogicNode(_Model):
         writes (confirmed against real exports including a real "Und-Gatter"/"Eingang"/
         "Ausgang" node, see ``docs/gpa-source-analysis.md``). Writes ``Created``/
         ``LastModified``/``Author`` -- a real GPA export always carries these three on
-        every entity; this module omitted them until a real device's GPA desktop client
-        failed to open a generated logic page in its editor with "Der Ursprungs-
-        Logikbaustein der Verbindung konnte nicht gefunden werden" (2026-12-10). GPA's own
-        ``EntityModelBase.LastModified`` reads the field as a ``DateTime`` with no
-        documented fallback for a missing one, consistent with the node silently never
-        making it into the in-memory diagram the connection builder then searches.
+        every entity. (The "Der Ursprungs-Logikbaustein der Verbindung konnte nicht
+        gefunden werden" error once blamed on their absence was really a free-standing
+        node flagged ``IsConverter=True``, which the editor hides -- see
+        ``check.py``'s ``logic.converter-unattached``.)
         """
         now = _now_iso()
         xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<conf:LogicNode xmlns:conf="{NS}">'
             f"<conf:EntityId>{self.id}</conf:EntityId>"
-            f"<conf:EntityName>{self.name}</conf:EntityName>"
+            f"<conf:EntityName>{xml_escape(self.name)}</conf:EntityName>"
             f"<conf:Created>{now}</conf:Created>"
             f"<conf:LastModified>{now}</conf:LastModified>"
             "<conf:Author></conf:Author>"
             f"<conf:Type>{self.type}</conf:Type>"
             "<conf:Category />"
-            f"<conf:NodeName>{self.name}</conf:NodeName>"
+            f"<conf:NodeName>{xml_escape(self.name)}</conf:NodeName>"
             f"<conf:Version>{self.version}</conf:Version>"
             f"<conf:FileContainerId>{self.file_container_id}</conf:FileContainerId>"
             f"<conf:Location><conf:X>{self.x}</conf:X><conf:Y>{self.y}</conf:Y></conf:Location>"
